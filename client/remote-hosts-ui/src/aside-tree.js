@@ -36,29 +36,32 @@ function asEl(tag, className, text) {
   return el;
 }
 
-function asFindSessionTree(sessionId) {
-  try {
-    return document.querySelector("." + ASIDE_TREE_CLASS + '[data-session="' + asCssEscape(sessionId) + '"]');
-  } catch {
-    return null;
-  }
-}
-
 function asLocateThread(ctx, sessionId, thread) {
   const store = asStoreFor(sessionId);
   if (store) store.setFocus(thread.id);
   const turn = String((thread.anchor && thread.anchor.turn) || "");
   if (!turn) return;
-  const rootOf = () => asSessionRoot(sessionId) || document;
-  const findTurn = () => {
-    try {
-      return rootOf().querySelector('[data-chat-turn="' + asCssEscape(turn) + '"]');
-    } catch {
-      return null;
+  const seq = thread.anchor && Number.isSafeInteger(thread.anchor.seq) ? thread.anchor.seq : undefined;
+
+  const flashNote = (remaining) => {
+    const root = asSessionRoot(sessionId);
+    const note =
+      (root && root.querySelector('[data-aside-turn="' + asCssEscape(turn) + '"]')) ||
+      document.querySelector(
+        '[data-aside-turn="' + asCssEscape(turn) + '"][data-session="' + asCssEscape(sessionId) + '"]',
+      );
+    if (note) {
+      note.classList.add("dsa-flash");
+      setTimeout(() => note.classList.remove("dsa-flash"), 1300);
+      return;
     }
+    if (remaining > 0) setTimeout(() => flashNote(remaining - 1), 120);
   };
+
   const tryScroll = () => {
-    const el = findTurn();
+    const root = asSessionRoot(sessionId);
+    if (!root) return false;
+    const el = root.querySelector('[data-chat-turn="' + asCssEscape(turn) + '"]');
     if (!el) return false;
     try {
       el.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -69,35 +72,47 @@ function asLocateThread(ctx, sessionId, thread) {
         /* 忽略 */
       }
     }
-    const note = document.querySelector('[data-aside-turn="' + asCssEscape(turn) + '"]');
-    if (note) {
-      note.classList.add("dsa-flash");
-      setTimeout(() => note.classList.remove("dsa-flash"), 1300);
-    }
+    flashNote(6);
     return true;
   };
-  if (tryScroll()) return;
-  const seq = thread.anchor && thread.anchor.seq;
-  if (Number.isSafeInteger(seq)) {
-    try {
-      const sessions = ctx.get("sessions");
-      const binding = sessions && typeof sessions.binding === "function" ? sessions.binding(sessionId) : undefined;
-      const session = binding && binding.session;
-      if (session && typeof session.loadThrough === "function") session.loadThrough(seq);
-    } catch {
-      /* 历史加载失败时留在树内回看 */
+
+  // 目标 session 不是当前主对话：先导航过去（树可能来自置顶/最近/工作区任一行）
+  let navigated = false;
+  try {
+    if (asCurrentSessionId() !== String(sessionId)) {
+      const workspace = ctx.get("uiWorkspace");
+      if (workspace && typeof workspace.openSession === "function") {
+        workspace.openSession(sessionId);
+        navigated = true;
+      }
     }
+  } catch {
+    /* 导航失败则留在树内回看 */
   }
+
   let attempts = 0;
-  const retry = () => {
+  let requestedHistory = false;
+  const tick = () => {
     attempts += 1;
     if (tryScroll()) return;
-    if (attempts < 6) setTimeout(retry, 350);
+    // 会话打开后借用主视图已持有的 binding 把历史加载到该轮（不额外 retain）
+    if (!requestedHistory && seq !== undefined && attempts >= 2) {
+      try {
+        const binding = ctx.get("sessions")?.binding?.(sessionId);
+        if (binding && binding.session && typeof binding.session.loadThrough === "function") {
+          requestedHistory = true;
+          binding.session.loadThrough(seq).catch(() => {});
+        }
+      } catch {
+        /* 历史加载失败时继续重试定位（可能该轮已在窗口内） */
+      }
+    }
+    if (attempts < 20) setTimeout(tick, navigated && attempts < 4 ? 250 : 150);
   };
-  setTimeout(retry, 250);
+  setTimeout(tick, navigated ? 320 : 0);
 }
 
-function asBuildTree(ctx, row, sessionId, entry) {
+function asBuildTree(ctx, sessionId, entry) {
   const store = asStoreFor(sessionId);
   if (store && store.phase === "idle") store.ensureLoaded();
   const open = asTreeOpen(sessionId);
@@ -164,76 +179,79 @@ function asBuildTree(ctx, row, sessionId, entry) {
   return tree;
 }
 
-// 收集 Session 行：原生行（data-row-key="session:<id>"）+ dsh-science 侧栏增强注入的
-// 置顶/最近行（data-dshsci-session="<id>"）。同一 Session 可能同时出现在多处，
-// 取「可见 + 原生优先」的那一行挂树，避免 Workspaces 折叠时树跟着隐藏。
-function asSessionRows() {
-  const chosen = new Map();
-  const candidates = [];
-  try {
-    candidates.push(
-      ...document.querySelectorAll('[data-row-key^="session:"]'),
-      ...[...document.querySelectorAll("[data-dshsci-session]")].filter(
-        (row) => row.classList && (row.classList.contains("dshsci-pinned-session") || row.classList.contains("dshsci-recent-row")),
-      ),
-    );
-  } catch {
-    return chosen;
-  }
-  for (const row of candidates) {
-    const key = String(row.getAttribute("data-row-key") || "");
-    const native = key.startsWith("session:");
-    const sessionId = native ? key.slice("session:".length) : String(row.getAttribute("data-dshsci-session") || "");
-    if (!sessionId) continue;
+// 收集「可见的 Session 行」：原生行（data-row-key="session:<id>"）+ dsh-science
+// 侧栏增强注入的置顶/最近行（data-dshsci-session="<id>"）。同一 Session 可能同时出现在
+// 置顶 / 工作区 / 最近三处——每一处可见出现都挂一棵树，与侧栏自身的重复展示一致；
+// 不可见的行（折叠/display:none）跳过，避免把树挂到隐藏节点。
+function asSessionOccurrences() {
+  const out = [];
+  const seen = new Set();
+  const push = (row, sessionId) => {
+    if (!row || !sessionId || seen.has(row)) return;
     const visible =
       typeof row.getClientRects === "function"
         ? row.getClientRects().length > 0
         : row.offsetParent !== undefined && row.offsetParent !== null;
-    const rank = (visible ? 0 : 10) + (native ? 0 : 1);
-    const current = chosen.get(sessionId);
-    if (!current || rank < current.rank) chosen.set(sessionId, { row, rank });
+    if (!visible) return;
+    seen.add(row);
+    out.push({ row, sessionId });
+  };
+  try {
+    for (const row of document.querySelectorAll('[data-row-key^="session:"]')) {
+      const key = String(row.getAttribute("data-row-key") || "");
+      push(row, key.slice("session:".length));
+    }
+    for (const row of document.querySelectorAll("[data-dshsci-session]")) {
+      if (!row.classList) continue;
+      if (!row.classList.contains("dshsci-pinned-session") && !row.classList.contains("dshsci-recent-row")) continue;
+      push(row, String(row.getAttribute("data-dshsci-session") || ""));
+    }
+  } catch {
+    return out;
   }
-  return chosen;
+  return out;
 }
 
 function asRenderTrees(ctx) {
-  let chosen;
+  let occurrences;
   try {
-    chosen = asSessionRows();
+    occurrences = asSessionOccurrences();
   } catch {
     return;
   }
-  if (!chosen || chosen.size === 0) return;
+  if (!occurrences || occurrences.length === 0) return;
   const summary = new Map((asSummary.sessions || []).map((item) => [item.sessionId, item]));
-  const seen = new Set();
-  for (const [sessionId, selection] of chosen) {
-    const row = selection.row;
-    if (!summary.has(sessionId)) continue;
-    seen.add(sessionId);
+  const rowSignature = new Set();
+  for (const occurrence of occurrences) {
+    const { row, sessionId } = occurrence;
+    rowSignature.add(row);
     const entry = summary.get(sessionId);
-    let tree = asFindSessionTree(sessionId);
+    let tree = row.nextElementSibling;
+    if (!tree || !tree.classList || !tree.classList.contains(ASIDE_TREE_CLASS) || tree.getAttribute("data-session") !== sessionId) {
+      tree = null;
+    }
     if (!entry) {
       if (tree) tree.remove();
       continue;
     }
-    if (!tree) {
-      tree = asBuildTree(ctx, row, sessionId, entry);
-      row.after(tree);
-      continue;
-    }
-    if (tree.previousElementSibling !== row) row.after(tree);
     const store = asStoreFor(sessionId);
     if (store && store.phase === "idle") store.ensureLoaded();
     const open = asTreeOpen(sessionId);
     const sig = [entry.threads, store ? store.version : 0, open ? 1 : 0, store ? store.phase : "idle"].join(":");
+    if (!tree) {
+      tree = asBuildTree(ctx, sessionId, entry);
+      row.after(tree);
+      continue;
+    }
     if (tree.getAttribute("data-sig") === sig) continue;
-    const replacement = asBuildTree(ctx, row, sessionId, entry);
+    const replacement = asBuildTree(ctx, sessionId, entry);
     tree.replaceWith(replacement);
   }
-  // 清理已从侧栏移除的 session 对应的孤儿树
+  // 清理：树的前一个兄弟不再是可见的对应 Session 行（或该 Session 没有 aside）
   try {
     for (const tree of document.querySelectorAll("." + ASIDE_TREE_CLASS + "[data-session]")) {
-      if (!seen.has(tree.getAttribute("data-session"))) tree.remove();
+      const previous = tree.previousElementSibling;
+      if (!previous || !rowSignature.has(previous)) tree.remove();
     }
   } catch {
     /* 忽略 */
@@ -298,4 +316,4 @@ function applyAsideTree(ctx) {
 }
 
 // 供 test/aside.test.mjs 复用（DOM 行收集的纯逻辑：可见行优先 + 原生行优先）
-asTest.asSessionRows = asSessionRows;
+asTest.asSessionOccurrences = asSessionOccurrences;

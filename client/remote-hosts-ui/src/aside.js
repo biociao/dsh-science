@@ -404,9 +404,15 @@ function asCurrentSessionId() {
 
 function asSessionRoot(sessionId) {
   try {
+    const id = String(sessionId);
+    // 主对话根的 data-conversation-region="chat"；优先它，避免侧栏 chat 里的同名 session
+    const chat = document.querySelector(
+      '[data-conversation-region="chat"][data-conversation-session="' + asCssEscape(id) + '"]',
+    );
+    if (chat) return chat;
     return (
       [...document.querySelectorAll("[data-conversation-session]")].find(
-        (el) => String(el.getAttribute("data-conversation-session") || "") === String(sessionId),
+        (el) => String(el.getAttribute("data-conversation-session") || "") === id,
       ) || null
     );
   } catch {

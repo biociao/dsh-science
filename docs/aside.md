@@ -234,10 +234,12 @@
 
 - **注入位置**：session 行（`[data-row-key="session:<id>"]`）之后插入子块（`dshsci-aside-*` 类名 + `data-plugin` 标记），默认折叠；行头 `▸ 题外话 (N)`，当前打开的 session 自动展开。
 - **三层结构**：Session → Turn 分组（`第 N 轮 · turnPrompt 预览`）→ Thread（引用预览 + 最新问题）→ Round（Q/A，可展开只读回看）。
+- **挂载点**（v1.2）：每个**可见的** Session 行都挂一棵树——原生工作区行、侧栏增强注入的置顶行/最近行；同一 session 同时出现在多处时每处都有树（与侧栏自身的重复展示一致），不可见（折叠/隐藏）的行跳过。
 - **点击行为**：
-  - 优先「定位到 turn 便签」：`document.querySelector('[data-chat-turn="<turn>"]')` 命中则 `scrollIntoView({ block: 'center' })` 并展开对应便签，短暂高亮。
-  - turn 未加载（历史分页）时：用线程存下的 `anchor.seq` 调 `ctx.sessions.binding(sessionId)?.session.loadThrough(seq)`，加载完成后再定位；`seq` 由便签组件首渲染时用 `turnTail` 的 `seq` prop 回填。
-  - 兜底：直接在树内展开只读 Q/A，不依赖 Chat 滚动（"快速回顾"本身就满足）。
+  - 目标 session 不是当前主对话时，先 `ctx.get('uiWorkspace').openSession(sessionId)` 导航过去（从置顶/最近行点击也能跳）；
+  - 优先「定位到 turn 便签」：`document.querySelector('[data-chat-turn="<turn>"]')` 命中则 `scrollIntoView({ block: 'center' })` 并展开对应便签，短暂高亮；
+  - turn 未加载（历史分页）时：用线程存下的 `anchor.seq` 借主视图已持有的 `ctx.sessions.binding(sessionId).session.loadThrough(seq)` 加载，再重试定位；`seq` 由便签组件首渲染时用 `turnTail` 的 `seq` prop 回填；
+  - 兜底：直接在树内展开只读 Q/A，不依赖 Chat 滚动。
 - **数据**：树与便签共用同一个 `asideStore`（按 session 一份，来自宿主 `list` 接口 + 变更后刷新）；生成中的回答在树里也显示状态点。
 - **折叠状态**：按 session 存 `localStorage`；行头显示计数徽标；删除最后一个线程时整个子树消失。
 - **官方兜底（DOM 锚升级失效时）**：`sidebar.session.row.hover` seat 显示「N 条题外话」，点击打开右侧栏的「题外话」tab（树状列表）。不满足"在 session 下"的字面要求，但升级兼容性最好；两者可并存（设置项切换）。
@@ -518,7 +520,7 @@ v1.1 起客户端会先探测 `/dsh-science/aside/config`：未加载时回合�
 v1 首个版本有两个原因，均已修复：
 
 - **summary 返回形状**：宿主 `/aside/summary` 返回数组 `[{sessionId,threads,updatedAt}]`，客户端曾按 `{sessions:[...]}` 解析 → 永远拿到空列表。现在 `asSummaryRows()` 同时接受数组与对象。
-- **行锚点**：除原生 `[data-row-key="session:<id>"]` 外，也支持 dsh-science 侧栏增强注入的置顶/最近行（`[data-dshsci-session]`）；同一 session 出现多处时取「可见 + 原生优先」的那一行挂树，避免 Workspaces 折叠时树跟着隐藏。
+- **行锚点**：除原生 `[data-row-key="session:<id>"]` 外，也支持 dsh-science 侧栏增强注入的**置顶/最近行**（`[data-dshsci-session]`）；每个可见出现处都挂一棵树（v1.2），不再只挂一处。
 - 若目标 session 只存在于未展开/被折叠的区域（且不在最近 20 条），树不会显示；展开对应工作区或把它放进最近即可。
 
 ### 7.7 v1 已知限制
