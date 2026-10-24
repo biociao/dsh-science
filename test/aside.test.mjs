@@ -377,7 +377,7 @@ async function main() {
   };
   clientSandbox.globalThis = clientSandbox;
   vm.createContext(clientSandbox);
-  const source = `${asideSrc}\n${treeSrc}\n;globalThis.__applyAside = applyAside; globalThis.__applyAsideTree = applyAsideTree;\n`;
+  const source = `${asideSrc}\n${treeSrc}\n;globalThis.__applyAside = applyAside; globalThis.__applyAsideTree = applyAsideTree; globalThis.__asTest = asTest;\n`;
   let sourceError = null;
   try {
     vm.runInContext(source, clientSandbox, { filename: "aside-src.js" });
@@ -401,6 +401,29 @@ async function main() {
     clientSandbox.__applyAside(ctx);
     clientSandbox.__applyAsideTree(ctx);
   }
+  // summary 端点两种形状（数组 / {sessions}）都要吃
+  const asT = clientSandbox.__asTest;
+  ok("asSummaryRows 接受数组", asT.asSummaryRows([{ sessionId: "s1", threads: 2 }]).length === 1);
+  ok("asSummaryRows 接受 {sessions}", asT.asSummaryRows({ sessions: [{ sessionId: "s2", threads: 1 }] })[0].sessionId === "s2");
+  ok("asSummaryRows 拒绝非法输入", asT.asSummaryRows(null).length === 0 && asT.asSummaryRows({}).length === 0);
+
+  // 左栏行收集：同一 session 同时出现在「隐藏的原生行」和「可见的最近行」时，选可见行
+  const fakeRow = (attrs, classes, visible) => ({
+    getAttribute: (name) => (attrs[name] === undefined ? null : attrs[name]),
+    classList: { contains: (name) => classes.includes(name) },
+    getClientRects: () => (visible ? [{}] : []),
+  });
+  const nativeHidden = fakeRow({ "data-row-key": "session:s1" }, [], false);
+  const recentS1 = fakeRow({ "data-dshsci-session": "s1" }, ["dshsci-recent-row"], true);
+  const recentS2 = fakeRow({ "data-dshsci-session": "s2" }, ["dshsci-recent-row"], true);
+  const originalQuery = clientSandbox.document.querySelectorAll;
+  clientSandbox.document.querySelectorAll = (selector) =>
+    String(selector).includes("data-row-key") ? [nativeHidden] : [recentS1, recentS2];
+  const chosen = asT.asSessionRows();
+  clientSandbox.document.querySelectorAll = originalQuery;
+  ok("侧栏树：可见的注入行优先于隐藏的原生行", chosen.get("s1") && chosen.get("s1").row === recentS1);
+  ok("侧栏树：只有最近行的 session 也能收集", chosen.get("s2") && chosen.get("s2").row === recentS2);
+
   const ids = registered.map((entry) => entry.id).filter(Boolean);
   ok("注册 turnTail 便签 seat", ids.includes("science-aside-turn-note"));
   ok("注册 shell.overlay 选区浮标", ids.includes("science-aside-overlay"));

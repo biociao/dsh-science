@@ -194,6 +194,18 @@ const useAsideVersion =
 
 const asSummary = asMakeStore({ sessions: [], phase: "idle", error: "" });
 
+// summary 端点返回数组（历史契约）或 { sessions }，两者都接受。
+function asSummaryRows(value) {
+  const rows = Array.isArray(value) ? value : value && Array.isArray(value.sessions) ? value.sessions : [];
+  return rows
+    .map((row) => ({
+      sessionId: String((row && row.sessionId) || ""),
+      threads: Number(row && row.threads) || 0,
+      updatedAt: String((row && row.updatedAt) || ""),
+    }))
+    .filter((row) => row.sessionId !== "");
+}
+
 // 宿主引擎是否已加载（用于把「未重启」这种 405 变成可读的禁用态/提示）
 const asBackend = asMakeStore({ state: "unknown" });
 function asProbeBackend() {
@@ -207,11 +219,7 @@ function asRefreshSummary() {
   asSummary.set({ phase: "loading" });
   asApi("summary", {})
     .then((value) => {
-      const sessions = (value && Array.isArray(value.sessions) ? value.sessions : []).map((row) => ({
-        sessionId: String(row.sessionId || ""),
-        threads: Number(row.threads) || 0,
-        updatedAt: String(row.updatedAt || ""),
-      }));
+      const sessions = asSummaryRows(value);
       asSummary.set({ sessions, phase: "ready", error: "" });
     })
     .catch((error) => {
@@ -1040,6 +1048,7 @@ const asTest = {
   asLatestRound,
   asTurnId,
   asThreadsForTurn,
+  asSummaryRows,
   asStoreFor,
   asSummary,
   asUi,

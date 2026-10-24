@@ -3589,6 +3589,18 @@ const useAsideVersion =
 
 const asSummary = asMakeStore({ sessions: [], phase: "idle", error: "" });
 
+// summary 端点返回数组（历史契约）或 { sessions }，两者都接受。
+function asSummaryRows(value) {
+  const rows = Array.isArray(value) ? value : value && Array.isArray(value.sessions) ? value.sessions : [];
+  return rows
+    .map((row) => ({
+      sessionId: String((row && row.sessionId) || ""),
+      threads: Number(row && row.threads) || 0,
+      updatedAt: String((row && row.updatedAt) || ""),
+    }))
+    .filter((row) => row.sessionId !== "");
+}
+
 // 宿主引擎是否已加载（用于把「未重启」这种 405 变成可读的禁用态/提示）
 const asBackend = asMakeStore({ state: "unknown" });
 function asProbeBackend() {
@@ -3602,11 +3614,7 @@ function asRefreshSummary() {
   asSummary.set({ phase: "loading" });
   asApi("summary", {})
     .then((value) => {
-      const sessions = (value && Array.isArray(value.sessions) ? value.sessions : []).map((row) => ({
-        sessionId: String(row.sessionId || ""),
-        threads: Number(row.threads) || 0,
-        updatedAt: String(row.updatedAt || ""),
-      }));
+      const sessions = asSummaryRows(value);
       asSummary.set({ sessions, phase: "ready", error: "" });
     })
     .catch((error) => {
@@ -4435,6 +4443,7 @@ const asTest = {
   asLatestRound,
   asTurnId,
   asThreadsForTurn,
+  asSummaryRows,
   asStoreFor,
   asSummary,
   asUi,
@@ -4605,20 +4614,51 @@ function asBuildTree(ctx, row, sessionId, entry) {
   return tree;
 }
 
-function asRenderTrees(ctx) {
-  let rows;
+// 收集 Session 行：原生行（data-row-key="session:<id>"）+ dsh-science 侧栏增强注入的
+// 置顶/最近行（data-dshsci-session="<id>"）。同一 Session 可能同时出现在多处，
+// 取「可见 + 原生优先」的那一行挂树，避免 Workspaces 折叠时树跟着隐藏。
+function asSessionRows() {
+  const chosen = new Map();
+  const candidates = [];
   try {
-    rows = [...document.querySelectorAll('[data-row-key^="session:"]')];
+    candidates.push(
+      ...document.querySelectorAll('[data-row-key^="session:"]'),
+      ...[...document.querySelectorAll("[data-dshsci-session]")].filter(
+        (row) => row.classList && (row.classList.contains("dshsci-pinned-session") || row.classList.contains("dshsci-recent-row")),
+      ),
+    );
+  } catch {
+    return chosen;
+  }
+  for (const row of candidates) {
+    const key = String(row.getAttribute("data-row-key") || "");
+    const native = key.startsWith("session:");
+    const sessionId = native ? key.slice("session:".length) : String(row.getAttribute("data-dshsci-session") || "");
+    if (!sessionId) continue;
+    const visible =
+      typeof row.getClientRects === "function"
+        ? row.getClientRects().length > 0
+        : row.offsetParent !== undefined && row.offsetParent !== null;
+    const rank = (visible ? 0 : 10) + (native ? 0 : 1);
+    const current = chosen.get(sessionId);
+    if (!current || rank < current.rank) chosen.set(sessionId, { row, rank });
+  }
+  return chosen;
+}
+
+function asRenderTrees(ctx) {
+  let chosen;
+  try {
+    chosen = asSessionRows();
   } catch {
     return;
   }
-  if (rows.length === 0) return;
+  if (!chosen || chosen.size === 0) return;
   const summary = new Map((asSummary.sessions || []).map((item) => [item.sessionId, item]));
   const seen = new Set();
-  for (const row of rows) {
-    const key = String(row.getAttribute("data-row-key") || "");
-    const sessionId = key.slice("session:".length);
-    if (!sessionId) continue;
+  for (const [sessionId, selection] of chosen) {
+    const row = selection.row;
+    if (!summary.has(sessionId)) continue;
     seen.add(sessionId);
     const entry = summary.get(sessionId);
     let tree = asFindSessionTree(sessionId);
@@ -4706,6 +4746,9 @@ function applyAsideTree(ctx) {
     /* 忽略 */
   }
 }
+
+// 供 test/aside.test.mjs 复用（DOM 行收集的纯逻辑：可见行优先 + 原生行优先）
+asTest.asSessionRows = asSessionRows;
 // dsh-science 远程主机配置 UI —— Client 源码（正式 client 插件）
 // 构建脚本 scripts/build-client-bundle.mjs 会把本文件包装为
 // __ModuleLoader__.load({ id, factory }) 格式的 bundle（lib/client.js）。

@@ -473,7 +473,7 @@ const { childId } = await ctx.subagents.startActivation({
 
 ### 7.2 已验证（headless）
 
-- `npm test`：**全绿（EXIT 0）**；其中 `node test/aside.test.mjs` 47 项通过（create/poll/list/ask/update/delete/clear、锚点回填、上限、损坏备份、405/403/404、dispose 中止、bundle 与 seat 注册）。
+- `npm test`：**全绿（EXIT 0）**；其中 `node test/aside.test.mjs` 52 项通过（create/poll/list/ask/update/delete/clear、锚点回填、上限、损坏备份、405/403/404、dispose 中止、bundle 与 seat 注册）。
 - `node scripts/smoke-test.mjs`：239 项通过（含既有引擎/侧栏/路线图回归）。
 - `node scripts/build-client-bundle.mjs --check`、`node scripts/build-preset-bundles.mjs --check`：bundle 与源码哈希一致。
 - `node test/sidebar-client.test.mjs`、`node test/sidebar-ui.test.mjs`：既有客户端/侧栏回归通过。
@@ -513,7 +513,15 @@ const { childId } = await ctx.subagents.startActivation({
 
 v1.1 起客户端会先探测 `/dsh-science/aside/config`：未加载时回合操作行的 💡 按钮显示为禁用态，tooltip 直接提示重开宿主；发送失败也会给出同样可操作的错误文案。
 
-### 7.6 v1 已知限制
+### 7.6 常见问题：左栏 session 行下没有「题外话」树
+
+v1 首个版本有两个原因，均已修复：
+
+- **summary 返回形状**：宿主 `/aside/summary` 返回数组 `[{sessionId,threads,updatedAt}]`，客户端曾按 `{sessions:[...]}` 解析 → 永远拿到空列表。现在 `asSummaryRows()` 同时接受数组与对象。
+- **行锚点**：除原生 `[data-row-key="session:<id>"]` 外，也支持 dsh-science 侧栏增强注入的置顶/最近行（`[data-dshsci-session]`）；同一 session 出现多处时取「可见 + 原生优先」的那一行挂树，避免 Workspaces 折叠时树跟着隐藏。
+- 若目标 session 只存在于未展开/被折叠的区域（且不在最近 20 条），树不会显示；展开对应工作区或把它放进最近即可。
+
+### 7.7 v1 已知限制
 
 - 流式展示用 450ms 轮询（未接 SSE；桌面壳转发行为待验证）；
 - 回答按纯文本渲染（不解释 Markdown 标题/列表，只保留换行与行内代码）；
@@ -523,7 +531,7 @@ v1.1 起客户端会先探测 `/dsh-science/aside/config`：未加载时回合�
 - 锚定依赖选区所在的 `[data-chat-turn]`；跨 turn 拖选以起始 turn 为准。
 - **turnTail 的 owner prop `turn` 是 `TurnLocation`（Turn 对象），轮次号在 `turn.turn`**；直接用 `String(props.turn)` 会得到 `[object Object]`，导致便签被过滤掉（图标有计数、下方无内容）。客户端已封装 `asTurnId()` / `asThreadsForTurn()`，并有 `test/aside.test.mjs` 的 TurnLocation 回归用例。
 
-### 7.7 下一步
+### 7.8 下一步
 
 - 人工 GUI 验收（§7.4）；
 - 视需要把轮询换成 SSE（先验证桌面端 `forwardWebRequest` 是否逐块转发）；
