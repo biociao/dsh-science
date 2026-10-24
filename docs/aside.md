@@ -217,33 +217,30 @@
 2. **选区浮标（次要入口）**：选中 1–1200 字 → 浮标「💡 题外话」→ 点击后通过 `closest('[data-chat-turn]')` 锚定到选区所属 turn，自动带「选区 + 所在段落」；便签立刻出现并开始首轮回答。
 3. **斜杠命令（可选，未实现）**：`/aside 问题`（`ctx.commands.register`，`recordInput:false`），同上。
 
-#### 4.3.2 Session 下的折叠树
+#### 4.3.2 Session 行展开（v1.3：不再有独立「题外话 (N)」标题）
 
 ```
 左侧栏
 ├─ 项目 A
-│  ├─ ▸ 会话：单细胞分析（今天）
-│  │    ├─ ▾ 题外话 (3)
-│  │    │   ├─ 第 4 轮 · “batch effect 是什么？”
-│  │    │   │    ├─ Q: batch effect 是什么？          → 定位 / 展开
-│  │    │   │    └─ Q: 那 ComBat 怎么选参数？          → 定位 / 展开
-│  │    │   └─ 第 9 轮 · “为什么用 FDR 而不是 p 值？”
-│  │    │        └─ Q: FDR 和 Bonferroni 的区别？      → 定位 / 展开
-│  │    └─ ▸ 子代理 (2)
+│  ├─ ▸ 会话：单细胞分析（今天）        ← caret 由该行 leading 位渲染
+│  │    │  ├─ 第4轮   batch effect 是什么？          → 导航 / 定位 便签
+│  │    │  └─ 第9轮   FDR 和 Bonferroni 的区别？      → 导航 / 定位 便签
+│  │    └─ ▸ 会话：另一个任务（今天）
+│  └─ ▸ 子代理 (2)
 ```
 
-- **注入位置**：session 行（`[data-row-key="session:<id>"]`）之后插入子块（`dshsci-aside-*` 类名 + `data-plugin` 标记），默认折叠；行头 `▸ 题外话 (N)`，当前打开的 session 自动展开。
-- **三层结构**：Session → Turn 分组（`第 N 轮 · turnPrompt 预览`）→ Thread（引用预览 + 最新问题）→ Round（Q/A，可展开只读回看）。
-- **挂载点**（v1.2）：每个**可见的** Session 行都挂一棵树——原生工作区行、侧栏增强注入的置顶行/最近行；同一 session 同时出现在多处时每处都有树（与侧栏自身的重复展示一致），不可见（折叠/隐藏）的行跳过。
-- **点击行为**：
-  - 目标 session 不是当前主对话时，先 `ctx.get('uiWorkspace').openSession(sessionId)` 导航过去（从置顶/最近行点击也能跳）；
-  - 优先「定位到 turn 便签」：`document.querySelector('[data-chat-turn="<turn>"]')` 命中则 `scrollIntoView({ block: 'center' })` 并展开对应便签，短暂高亮；
-  - turn 未加载（历史分页）时：用线程存下的 `anchor.seq` 借主视图已持有的 `ctx.sessions.binding(sessionId).session.loadThrough(seq)` 加载，再重试定位；`seq` 由便签组件首渲染时用 `turnTail` 的 `seq` prop 回填；
-  - 兜底：直接在树内展开只读 Q/A，不依赖 Chat 滚动。
-- **数据**：树与便签共用同一个 `asideStore`（按 session 一份，来自宿主 `list` 接口 + 变更后刷新）；生成中的回答在树里也显示状态点。
-- **折叠状态**：按 session 存 `localStorage`；行头显示计数徽标；删除最后一个线程时整个子树消失。
-- **官方兜底（DOM 锚升级失效时）**：`sidebar.session.row.hover` seat 显示「N 条题外话」，点击打开右侧栏的「题外话」tab（树状列表）。不满足"在 session 下"的字面要求，但升级兼容性最好；两者可并存（设置项切换）。
-- **与现有侧栏增强共存**：沿用 `client/remote-hosts-ui/src/sidebar.js` 的 MutationObserver 恢复机制；只插入 session 行之后，不改原生行本身；侧栏收起/搜索视图/折叠工作区时随原生列表一起隐藏。
+- **展开开关就在 Session 行**：有题外话的 session 行 leading 位出现 `▸/▾` caret（原生行用官方 `sidebar.session.row.leading` seat；dsh-science 注入的置顶/最近行走 DOM 注入），不再单独渲染一行「题外话 (N)」标题。
+- **展开即主题列表**：点 caret 后，session 行下直接列出每个题外话主题（`第N轮` 徽标 + 最新问题/引用预览），一行一条；再点收起。没有 Turn 分组标题/线程嵌套的额外层级。
+- **挂载点**：每个**可见的** Session 行（原生工作区行、置顶行、最近行）都独立可展开；同一 session 出现在多处时每处都有 caret，与侧栏自身的重复展示一致；不可见（折叠/隐藏）的行跳过。
+- **点击主题**：
+  - 目标 session 不是当前主对话时，先 `ctx.get('uiWorkspace').openSession(sessionId)` 导航过去；
+  - 优先定位 `[data-chat-turn="<turn>"]` → `scrollIntoView({ block:'center' })` 并展开/高亮对应便签；
+  - 该轮未加载（历史分页）时，借主视图绑定的 `session.loadThrough(anchor.seq)` 加载后重试；
+  - 定位失败时留在原地，不阻塞。
+- **数据**：展开列表与 Turn 便签共用同一个 `asideStore`（来自 `/aside/list`，变更后刷新）；生成中的回答也会更新对应主题。
+- **状态**：展开状态按 session 存 `localStorage`（`dsh-science.aside.tree.<sessionId>`）；题外话删空后 caret 与列表自动消失。
+- **兼容**：`sidebar.session.row.leading` 只在行主状态 idle 时渲染（running 时该格显示状态点），此时 caret 暂时隐藏但已展开的列表保留；行 caret 失效时仍可通过回合操作行 💡 入口使用功能。
+- **与侧栏增强共存**：沿用 `client/remote-hosts-ui/src/sidebar.js` 的 MutationObserver 恢复机制；原生行只借用官方 leading seat，不改行结构；注入行只插入一个 14px caret。
 
 #### 4.3.3 数据模型（在 §4.6 基础上补充）
 
@@ -475,7 +472,7 @@ const { childId } = await ctx.subagents.startActivation({
 
 ### 7.2 已验证（headless）
 
-- `npm test`：**全绿（EXIT 0）**；其中 `node test/aside.test.mjs` 52 项通过（create/poll/list/ask/update/delete/clear、锚点回填、上限、损坏备份、405/403/404、dispose 中止、bundle 与 seat 注册）。
+- `npm test`：**全绿（EXIT 0）**；其中 `node test/aside.test.mjs` 53 项通过（create/poll/list/ask/update/delete/clear、锚点回填、上限、损坏备份、405/403/404、dispose 中止、bundle 与 seat 注册）。
 - `node scripts/smoke-test.mjs`：239 项通过（含既有引擎/侧栏/路线图回归）。
 - `node scripts/build-client-bundle.mjs --check`、`node scripts/build-preset-bundles.mjs --check`：bundle 与源码哈希一致。
 - `node test/sidebar-client.test.mjs`、`node test/sidebar-ui.test.mjs`：既有客户端/侧栏回归通过。
@@ -520,7 +517,7 @@ v1.1 起客户端会先探测 `/dsh-science/aside/config`：未加载时回合�
 v1 首个版本有两个原因，均已修复：
 
 - **summary 返回形状**：宿主 `/aside/summary` 返回数组 `[{sessionId,threads,updatedAt}]`，客户端曾按 `{sessions:[...]}` 解析 → 永远拿到空列表。现在 `asSummaryRows()` 同时接受数组与对象。
-- **行锚点**：除原生 `[data-row-key="session:<id>"]` 外，也支持 dsh-science 侧栏增强注入的**置顶/最近行**（`[data-dshsci-session]`）；每个可见出现处都挂一棵树（v1.2），不再只挂一处。
+- **行锚点**：除原生 `[data-row-key="session:<id>"]` 外，也支持 dsh-science 侧栏增强注入的**置顶/最近行**（`[data-dshsci-session]`）；v1.3 起每个可见 Session 行都有展开 caret 与主题列表，不再有独立「题外话 (N)」标题。
 - 若目标 session 只存在于未展开/被折叠的区域（且不在最近 20 条），树不会显示；展开对应工作区或把它放进最近即可。
 
 ### 7.7 v1 已知限制

@@ -3939,14 +3939,13 @@ const ASIDE_CSS = `
 .dsa-action svg{width:calc(15px + var(--dsh-content-font-delta,0px));height:calc(15px + var(--dsh-content-font-delta,0px))}
 .dsa-action:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-secondary,#5b616b)}
 .dsa-action-count{position:absolute;top:1px;right:1px;min-width:12px;height:12px;padding:0 3px;border-radius:99px;background:var(--dsw-alias-brand-primary,#4d6bfe);color:#fff;font-size:9px;line-height:12px;text-align:center}
-.dsa-tree{margin:2px 0 4px 22px;padding:0 0 2px;display:flex;flex-direction:column;gap:2px}
-.dsa-tree-head{display:flex;align-items:center;gap:4px;min-height:24px;padding:0 6px;border:0;border-radius:6px;background:0 0;color:var(--dsw-alias-label-secondary,#5b616b);font:inherit;font-size:12px;line-height:18px;cursor:pointer;text-align:left}
-.dsa-tree-head:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.04));color:var(--dsw-alias-label-primary,#1f2328)}
-.dsa-tree-body{display:flex;flex-direction:column;gap:1px;padding-left:8px}
-.dsa-turn-head{padding:2px 6px;border:0;background:0 0;color:var(--dsw-alias-label-tertiary,#8a9099);font:inherit;font-size:11px;line-height:16px;text-align:left;cursor:default;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dsa-thread{display:block;width:100%;padding:3px 6px;border:0;border-radius:6px;background:0 0;color:var(--dsw-alias-label-secondary,#5b616b);font:inherit;font-size:12px;line-height:18px;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dsa-thread:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.04));color:var(--dsw-alias-label-primary,#1f2328)}
-.dsa-tree-empty{padding:2px 6px;color:var(--dsw-alias-label-tertiary,#8a9099);font-size:11px}
+.dsa-row-toggle{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;padding:0;border:0;border-radius:4px;background:0 0;color:var(--dsw-alias-label-tertiary,#8a9099);font:inherit;font-size:10px;line-height:14px;cursor:pointer}
+.dsa-row-toggle:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-primary,#1f2328)}
+.dsa-thread-list{display:flex;flex-direction:column;gap:1px;margin:1px 0 3px 26px;padding:0 0 1px}
+.dsa-thread-item{display:flex;align-items:center;gap:6px;min-height:24px;padding:2px 6px;border:0;border-radius:6px;background:0 0;color:var(--dsw-alias-label-secondary,#5b616b);font:inherit;font-size:12px;line-height:18px;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dsa-thread-item:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-primary,#1f2328)}
+.dsa-thread-turn{flex:none;font-size:10px;line-height:16px;color:var(--dsw-alias-label-tertiary,#8a9099);background:var(--dsw-alias-bg-layer-3,rgba(0,0,0,.04));border-radius:99px;padding:0 5px}
+.dsa-thread-q{min-width:0;overflow:hidden;text-overflow:ellipsis}
 `;
 
 function asInjectCss() {
@@ -4130,6 +4129,8 @@ function AsideNote({ thread, store, sessionId, actions }) {
 // ── 入口：选区浮标 / 输入框 dock ──────────────────────────────────────────
 
 const asUi = asMakeStore({ popover: null, chip: null });
+// 左栏展开状态（caret 点击后触发重渲染/列表刷新）
+const asTreeUi = asMakeStore({});
 
 function AsideSelectionOverlay() {
   useAsideVersion(asUi);
@@ -4385,6 +4386,39 @@ function AsideTurnAction(props) {
   );
 }
 
+// 原生 Session 行 leading seat 的 caret：有题外话时出现，点击展开/收起主题列表。
+function AsideSidebarToggle(props) {
+  const sessionId = props && (props.sessionId || (props.session && props.session.sessionId));
+  const store = sessionId ? asStoreFor(sessionId) : null;
+  useAsideVersion(store || asSummary);
+  useAsideVersion(asSummary);
+  useAsideVersion(asTreeUi);
+  if (!sessionId) return null;
+  const entry = (asSummary.sessions || []).find((row) => row.sessionId === sessionId);
+  const count = entry ? entry.threads : store ? (store.threads || []).length : 0;
+  if (!count) return null;
+  const open = asTreeOpen(sessionId);
+  return h(
+    "button",
+    {
+      type: "button",
+      className: "dsa-row-toggle",
+      "data-dsa-ui": "1",
+      title: "题外话 (" + count + ")",
+      "aria-label": "展开/收起题外话（" + count + "）",
+      "aria-expanded": open ? "true" : "false",
+      onClick: (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        asTreeSetOpen(sessionId, !open);
+        asTreeUi.set({});
+        asTreeSchedule();
+      },
+    },
+    open ? "▾" : "▸",
+  );
+}
+
 // ── 挂载 ──────────────────────────────────────────────────────────────────
 
 function applyAside(ctx) {
@@ -4435,6 +4469,13 @@ function applyAside(ctx) {
   } catch {
     /* 忽略 */
   }
+  try {
+    slots.inject("sidebar.session.row.leading", () =>
+      slots.register({ name: "sidebar.session.row.leading", id: "science-aside-row-toggle", order: 20 }, AsideSidebarToggle),
+    );
+  } catch {
+    /* 忽略 */
+  }
 }
 
 // 供 test/sidebar-client.test.mjs / test/aside.test.mjs 复用的纯函数
@@ -4454,17 +4495,18 @@ const asTest = {
   asSummary,
   asUi,
 };
-// dsh-science 「题外话」左栏树 —— 在 session 行下折叠展示该会话的题外话
+// dsh-science 「题外话」左栏展开 —— Session 行即开关，展开后直接列出题外话主题
 //
-// 对应 docs/aside.md U2：
-//   Session → Turn 分组 → Thread（引用/最新问题）→ Round（点开后在 Chat 内定位到 turn 便签）
+// 设计（v1.3，替代「题外话 (N)」二级标题树）：
+//   - 有题外话的 Session 行出现一个小 caret（原生行走官方 sidebar.session.row.leading
+//     seat；侧栏增强注入的置顶/最近行走 DOM 注入）；
+//   - 点 caret 展开/收起，展开后直接在 Session 行下列出每个题外话主题（一行一条）；
+//   - 点主题：必要时先 openSession 导航，再 loadThrough(seq) 定位到对应 turn 并高亮便签。
 //
-// 实现方式：DSH 的左侧栏 session 行带 `data-row-key="session:<id>"` 语义锚，
-// 与 sidebar.js 一样用 DOM 注入 + MutationObserver 恢复；不修改原生行本身。
-// 数据来自宿主 /dsh-science/aside/summary + list（与 Turn 便签共享同一 store）。
+// 数据：宿主 /dsh-science/aside/summary + list，与 Turn 便签共享同一 store。
 
 const ASIDE_TREE_OPEN_PREFIX = "dsh-science.aside.tree.";
-const ASIDE_TREE_CLASS = "dsa-tree";
+const ASIDE_THREAD_LIST_CLASS = "dsa-thread-list";
 
 function asTreeKey(sessionId) {
   return ASIDE_TREE_OPEN_PREFIX + sessionId;
@@ -4490,6 +4532,36 @@ function asEl(tag, className, text) {
   if (className) el.className = className;
   if (text !== undefined && text !== null) el.textContent = String(text);
   return el;
+}
+
+// 可见的 Session 行：原生行（data-row-key="session:<id>"）+ 侧栏增强注入的置顶/最近行。
+function asSessionOccurrences() {
+  const out = [];
+  const seen = new Set();
+  const push = (row, sessionId) => {
+    if (!row || !sessionId || seen.has(row)) return;
+    const visible =
+      typeof row.getClientRects === "function"
+        ? row.getClientRects().length > 0
+        : row.offsetParent !== undefined && row.offsetParent !== null;
+    if (!visible) return;
+    seen.add(row);
+    out.push({ row, sessionId });
+  };
+  try {
+    for (const row of document.querySelectorAll('[data-row-key^="session:"]')) {
+      const key = String(row.getAttribute("data-row-key") || "");
+      push(row, key.slice("session:".length));
+    }
+    for (const row of document.querySelectorAll("[data-dshsci-session]")) {
+      if (!row.classList) continue;
+      if (!row.classList.contains("dshsci-pinned-session") && !row.classList.contains("dshsci-recent-row")) continue;
+      push(row, String(row.getAttribute("data-dshsci-session") || ""));
+    }
+  } catch {
+    return out;
+  }
+  return out;
 }
 
 function asLocateThread(ctx, sessionId, thread) {
@@ -4532,7 +4604,6 @@ function asLocateThread(ctx, sessionId, thread) {
     return true;
   };
 
-  // 目标 session 不是当前主对话：先导航过去（树可能来自置顶/最近/工作区任一行）
   let navigated = false;
   try {
     if (asCurrentSessionId() !== String(sessionId)) {
@@ -4543,7 +4614,7 @@ function asLocateThread(ctx, sessionId, thread) {
       }
     }
   } catch {
-    /* 导航失败则留在树内回看 */
+    /* 导航失败则留在原地 */
   }
 
   let attempts = 0;
@@ -4551,7 +4622,6 @@ function asLocateThread(ctx, sessionId, thread) {
   const tick = () => {
     attempts += 1;
     if (tryScroll()) return;
-    // 会话打开后借用主视图已持有的 binding 把历史加载到该轮（不额外 retain）
     if (!requestedHistory && seq !== undefined && attempts >= 2) {
       try {
         const binding = ctx.get("sessions")?.binding?.(sessionId);
@@ -4560,7 +4630,7 @@ function asLocateThread(ctx, sessionId, thread) {
           binding.session.loadThrough(seq).catch(() => {});
         }
       } catch {
-        /* 历史加载失败时继续重试定位（可能该轮已在窗口内） */
+        /* 继续重试：该轮可能已在当前窗口内 */
       }
     }
     if (attempts < 20) setTimeout(tick, navigated && attempts < 4 ? 250 : 150);
@@ -4568,104 +4638,59 @@ function asLocateThread(ctx, sessionId, thread) {
   setTimeout(tick, navigated ? 320 : 0);
 }
 
-function asBuildTree(ctx, sessionId, entry) {
-  const store = asStoreFor(sessionId);
-  if (store && store.phase === "idle") store.ensureLoaded();
-  const open = asTreeOpen(sessionId);
-  const tree = asEl("div", ASIDE_TREE_CLASS);
-  tree.setAttribute("data-plugin", "dsh-science");
-  tree.setAttribute("data-session", sessionId);
-  tree.setAttribute("data-sig", [entry.threads, store ? store.version : 0, open ? 1 : 0, store ? store.phase : "idle"].join(":"));
-
-  const head = asEl("button", "dsa-tree-head", (open ? "▾ " : "▸ ") + "题外话 (" + entry.threads + ")");
-  head.type = "button";
-  head.setAttribute("aria-expanded", open ? "true" : "false");
-  head.addEventListener("click", () => {
-    asTreeSetOpen(sessionId, !open);
-    asTreeSchedule();
-  });
-  tree.appendChild(head);
-
-  if (!open) return tree;
-
-  const body = asEl("div", "dsa-tree-body");
-  tree.appendChild(body);
-  if (!store || store.phase === "error") {
-    body.appendChild(asEl("div", "dsa-tree-empty", "加载失败"));
-    return tree;
+// 展开后的主题列表：一行一个题外话（第 N 轮 · 最新问题/引用预览）
+function asBuildThreadList(ctx, sessionId, threads) {
+  const list = asEl("div", ASIDE_THREAD_LIST_CLASS);
+  list.setAttribute("data-plugin", "dsh-science");
+  list.setAttribute("data-session", sessionId);
+  for (const thread of threads) {
+    const latest = asLatestRound(thread);
+    const turn = String((thread.anchor && thread.anchor.turn) || "");
+    const question = (latest && latest.question) || (thread.quote && thread.quote.text) || "题外话";
+    const item = asEl("button", "dsa-thread-item");
+    item.type = "button";
+    item.title = "第 " + turn + " 轮 · " + question;
+    item.appendChild(asEl("span", "dsa-thread-turn", turn ? "第" + turn + "轮" : "题外话"));
+    item.appendChild(asEl("span", "dsa-thread-q", asPreview(question, 44)));
+    item.addEventListener("click", () => asLocateThread(ctx, sessionId, thread));
+    list.appendChild(item);
   }
-  if (store.phase !== "ready") {
-    body.appendChild(asEl("div", "dsa-tree-empty", "加载中…"));
-    return tree;
-  }
-  const groups = asGroupByTurn(store.threads);
-  if (groups.length === 0) {
-    body.appendChild(asEl("div", "dsa-tree-empty", "暂无题外话"));
-    return tree;
-  }
-  for (const group of groups) {
-    const first = group.threads[0];
-    const turnHint =
-      asPreview(
-        (first && first.anchor && first.anchor.turnPreview) ||
-          (first && first.rounds && first.rounds[0] && first.rounds[0].question) ||
-          "",
-        44,
-      ) || "题外话";
-    const turnHead = asEl("button", "dsa-turn-head", "第 " + group.turn + " 轮 · " + turnHint);
-    turnHead.type = "button";
-    turnHead.title = "定位到第 " + group.turn + " 轮";
-    turnHead.addEventListener("click", () => {
-      if (group.threads[0]) asLocateThread(ctx, sessionId, group.threads[0]);
-    });
-    body.appendChild(turnHead);
-    for (const thread of group.threads) {
-      const latest = asLatestRound(thread);
-      const label =
-        asPreview((latest && latest.question) || (thread.quote && thread.quote.text) || "", 46) || "题外话";
-      const rowBtn = asEl("button", "dsa-thread", "Q：" + label);
-      rowBtn.type = "button";
-      rowBtn.title =
-        (thread.quote && thread.quote.text ? "引用：" + asPreview(thread.quote.text, 80) + "\n" : "") +
-        (latest && latest.question ? "问题：" + latest.question : "");
-      rowBtn.addEventListener("click", () => asLocateThread(ctx, sessionId, thread));
-      body.appendChild(rowBtn);
-    }
-  }
-  return tree;
+  return list;
 }
 
-// 收集「可见的 Session 行」：原生行（data-row-key="session:<id>"）+ dsh-science
-// 侧栏增强注入的置顶/最近行（data-dshsci-session="<id>"）。同一 Session 可能同时出现在
-// 置顶 / 工作区 / 最近三处——每一处可见出现都挂一棵树，与侧栏自身的重复展示一致；
-// 不可见的行（折叠/display:none）跳过，避免把树挂到隐藏节点。
-function asSessionOccurrences() {
-  const out = [];
-  const seen = new Set();
-  const push = (row, sessionId) => {
-    if (!row || !sessionId || seen.has(row)) return;
-    const visible =
-      typeof row.getClientRects === "function"
-        ? row.getClientRects().length > 0
-        : row.offsetParent !== undefined && row.offsetParent !== null;
-    if (!visible) return;
-    seen.add(row);
-    out.push({ row, sessionId });
-  };
-  try {
-    for (const row of document.querySelectorAll('[data-row-key^="session:"]')) {
-      const key = String(row.getAttribute("data-row-key") || "");
-      push(row, key.slice("session:".length));
+// 侧栏增强注入行（置顶/最近）的 caret：原生行由 sidebar.session.row.leading seat 渲染。
+function asEnsureInjectedToggle(ctx, row, sessionId, count) {
+  let toggle = row.querySelector('[data-dsa-row-toggle="1"]');
+  if (!toggle) {
+    toggle = asEl("button", "dsa-row-toggle");
+    toggle.type = "button";
+    toggle.setAttribute("data-dsa-row-toggle", "1");
+    toggle.setAttribute("data-dsa-ui", "1");
+    const slot = row.querySelector(".dshsci-session-slot");
+    if (slot) {
+      slot.appendChild(toggle);
+    } else {
+      const ico = row.querySelector(".dshsci-recent-ico");
+      if (ico) row.insertBefore(toggle, ico);
+      else row.insertBefore(toggle, row.firstChild);
     }
-    for (const row of document.querySelectorAll("[data-dshsci-session]")) {
-      if (!row.classList) continue;
-      if (!row.classList.contains("dshsci-pinned-session") && !row.classList.contains("dshsci-recent-row")) continue;
-      push(row, String(row.getAttribute("data-dshsci-session") || ""));
-    }
-  } catch {
-    return out;
   }
-  return out;
+  const open = asTreeOpen(sessionId);
+  toggle.textContent = open ? "▾" : "▸";
+  toggle.title = "题外话 (" + count + ")";
+  toggle.setAttribute("aria-expanded", open ? "true" : "false");
+  toggle.onclick = (event) => {
+    event.stopPropagation();
+    event.preventDefault();
+    asTreeSetOpen(sessionId, !asTreeOpen(sessionId));
+    asTreeUi.set({});
+    asTreeSchedule();
+  };
+}
+
+function asRemoveThreadListAfter(row) {
+  const next = row.nextElementSibling;
+  if (next && next.classList && next.classList.contains(ASIDE_THREAD_LIST_CLASS)) next.remove();
 }
 
 function asRenderTrees(ctx) {
@@ -4675,47 +4700,58 @@ function asRenderTrees(ctx) {
   } catch {
     return;
   }
-  if (!occurrences || occurrences.length === 0) return;
   const summary = new Map((asSummary.sessions || []).map((item) => [item.sessionId, item]));
-  const rowSignature = new Set();
-  for (const occurrence of occurrences) {
+  const keptRows = new Set();
+  for (const occurrence of occurrences || []) {
     const { row, sessionId } = occurrence;
-    rowSignature.add(row);
+    keptRows.add(row);
     const entry = summary.get(sessionId);
-    let tree = row.nextElementSibling;
-    if (!tree || !tree.classList || !tree.classList.contains(ASIDE_TREE_CLASS) || tree.getAttribute("data-session") !== sessionId) {
-      tree = null;
-    }
-    if (!entry) {
-      if (tree) tree.remove();
-      continue;
-    }
     const store = asStoreFor(sessionId);
-    if (store && store.phase === "idle") store.ensureLoaded();
-    const open = asTreeOpen(sessionId);
-    const sig = [entry.threads, store ? store.version : 0, open ? 1 : 0, store ? store.phase : "idle"].join(":");
-    if (!tree) {
-      tree = asBuildTree(ctx, sessionId, entry);
-      row.after(tree);
+    if (!entry) {
+      asRemoveThreadListAfter(row);
+      const injected = row.querySelector('[data-dsa-row-toggle="1"]');
+      if (injected) injected.remove();
       continue;
     }
-    if (tree.getAttribute("data-sig") === sig) continue;
-    const replacement = asBuildTree(ctx, sessionId, entry);
-    tree.replaceWith(replacement);
-  }
-  // 清理：树的前一个兄弟不再是可见的对应 Session 行（或该 Session 没有 aside）
-  try {
-    for (const tree of document.querySelectorAll("." + ASIDE_TREE_CLASS + "[data-session]")) {
-      const previous = tree.previousElementSibling;
-      if (!previous || !rowSignature.has(previous)) tree.remove();
+    if (store && store.phase === "idle") store.ensureLoaded();
+    const threads = store && store.phase === "ready" ? store.threads || [] : [];
+    const count = entry.threads;
+    // 原生行的 caret 由 sidebar.session.row.leading seat 渲染；注入行（置顶/最近）走 DOM
+    if (!row.getAttribute("data-row-key")) asEnsureInjectedToggle(ctx, row, sessionId, count);
+    if (!asTreeOpen(sessionId)) {
+      asRemoveThreadListAfter(row);
+      continue;
     }
+    const sig = [count, store ? store.version : 0, store ? store.phase : "idle"].join(":");
+    let list = row.nextElementSibling;
+    if (!list || !list.classList || !list.classList.contains(ASIDE_THREAD_LIST_CLASS) || list.getAttribute("data-session") !== sessionId) {
+      asRemoveThreadListAfter(row);
+      list = null;
+    }
+    if (list && list.getAttribute("data-sig") === sig) continue;
+    if (threads.length === 0) {
+      asRemoveThreadListAfter(row);
+      continue;
+    }
+    const next = asBuildThreadList(ctx, sessionId, threads);
+    next.setAttribute("data-sig", sig);
+    if (list) list.replaceWith(next);
+    else row.after(next);
+  }
+  // 清理：树/列表的前一个兄弟不再是当前可见行
+  try {
+    for (const list of document.querySelectorAll("." + ASIDE_THREAD_LIST_CLASS)) {
+      const previous = list.previousElementSibling;
+      if (!previous || !keptRows.has(previous)) list.remove();
+    }
+    // 旧版 v1.2 的 dsa-tree 残留
+    for (const tree of document.querySelectorAll(".dsa-tree")) tree.remove();
   } catch {
     /* 忽略 */
   }
 }
 
-// MutationObserver 的节流：聊天流式渲染会持续触发 DOM 变更，合并到一次渲染；
-// 只关心侧栏区域的变更，聊天/overlay 的变更直接忽略。
+// MutationObserver 节流：侧栏/聊天流式渲染都会触发 DOM 变更，合并到一次渲染。
 let asTreeTimer = 0;
 function asTreeSchedule() {
   if (asTreeTimer) return;
@@ -4736,6 +4772,7 @@ function applyAsideTree(ctx) {
   asTreeContext = ctx;
   const unsubBus = asSubscribeBus(asTreeSchedule);
   const unsubSummary = asSummary.subscribe(asTreeSchedule);
+  const unsubTreeUi = asTreeUi.subscribe(asTreeSchedule);
   const observer = new MutationObserver((records) => {
     for (const record of records) {
       const target = record.target;
@@ -4743,7 +4780,7 @@ function applyAsideTree(ctx) {
         asTreeSchedule();
         return;
       }
-      if (target.closest("." + ASIDE_TREE_CLASS)) continue;
+      if (target.closest("." + ASIDE_THREAD_LIST_CLASS)) continue;
       if (target.closest('[data-conversation-scroll],[data-conversation-region="chat"],[data-slot="shell.overlay"]')) continue;
       asTreeSchedule();
       return;
@@ -4756,8 +4793,10 @@ function applyAsideTree(ctx) {
     observer.disconnect();
     unsubBus();
     unsubSummary();
+    unsubTreeUi();
     try {
-      for (const tree of document.querySelectorAll("." + ASIDE_TREE_CLASS)) tree.remove();
+      for (const list of document.querySelectorAll("." + ASIDE_THREAD_LIST_CLASS)) list.remove();
+      for (const toggle of document.querySelectorAll('[data-dsa-row-toggle="1"]')) toggle.remove();
     } catch {
       /* 忽略 */
     }
@@ -4771,7 +4810,7 @@ function applyAsideTree(ctx) {
   }
 }
 
-// 供 test/aside.test.mjs 复用（DOM 行收集的纯逻辑：可见行优先 + 原生行优先）
+// 供 test/aside.test.mjs 复用：可见 Session 行收集
 asTest.asSessionOccurrences = asSessionOccurrences;
 // dsh-science 远程主机配置 UI —— Client 源码（正式 client 插件）
 // 构建脚本 scripts/build-client-bundle.mjs 会把本文件包装为

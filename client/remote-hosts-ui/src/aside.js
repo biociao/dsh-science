@@ -544,14 +544,13 @@ const ASIDE_CSS = `
 .dsa-action svg{width:calc(15px + var(--dsh-content-font-delta,0px));height:calc(15px + var(--dsh-content-font-delta,0px))}
 .dsa-action:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-secondary,#5b616b)}
 .dsa-action-count{position:absolute;top:1px;right:1px;min-width:12px;height:12px;padding:0 3px;border-radius:99px;background:var(--dsw-alias-brand-primary,#4d6bfe);color:#fff;font-size:9px;line-height:12px;text-align:center}
-.dsa-tree{margin:2px 0 4px 22px;padding:0 0 2px;display:flex;flex-direction:column;gap:2px}
-.dsa-tree-head{display:flex;align-items:center;gap:4px;min-height:24px;padding:0 6px;border:0;border-radius:6px;background:0 0;color:var(--dsw-alias-label-secondary,#5b616b);font:inherit;font-size:12px;line-height:18px;cursor:pointer;text-align:left}
-.dsa-tree-head:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.04));color:var(--dsw-alias-label-primary,#1f2328)}
-.dsa-tree-body{display:flex;flex-direction:column;gap:1px;padding-left:8px}
-.dsa-turn-head{padding:2px 6px;border:0;background:0 0;color:var(--dsw-alias-label-tertiary,#8a9099);font:inherit;font-size:11px;line-height:16px;text-align:left;cursor:default;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dsa-thread{display:block;width:100%;padding:3px 6px;border:0;border-radius:6px;background:0 0;color:var(--dsw-alias-label-secondary,#5b616b);font:inherit;font-size:12px;line-height:18px;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dsa-thread:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.04));color:var(--dsw-alias-label-primary,#1f2328)}
-.dsa-tree-empty{padding:2px 6px;color:var(--dsw-alias-label-tertiary,#8a9099);font-size:11px}
+.dsa-row-toggle{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;padding:0;border:0;border-radius:4px;background:0 0;color:var(--dsw-alias-label-tertiary,#8a9099);font:inherit;font-size:10px;line-height:14px;cursor:pointer}
+.dsa-row-toggle:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-primary,#1f2328)}
+.dsa-thread-list{display:flex;flex-direction:column;gap:1px;margin:1px 0 3px 26px;padding:0 0 1px}
+.dsa-thread-item{display:flex;align-items:center;gap:6px;min-height:24px;padding:2px 6px;border:0;border-radius:6px;background:0 0;color:var(--dsw-alias-label-secondary,#5b616b);font:inherit;font-size:12px;line-height:18px;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dsa-thread-item:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-primary,#1f2328)}
+.dsa-thread-turn{flex:none;font-size:10px;line-height:16px;color:var(--dsw-alias-label-tertiary,#8a9099);background:var(--dsw-alias-bg-layer-3,rgba(0,0,0,.04));border-radius:99px;padding:0 5px}
+.dsa-thread-q{min-width:0;overflow:hidden;text-overflow:ellipsis}
 `;
 
 function asInjectCss() {
@@ -735,6 +734,8 @@ function AsideNote({ thread, store, sessionId, actions }) {
 // ── 入口：选区浮标 / 输入框 dock ──────────────────────────────────────────
 
 const asUi = asMakeStore({ popover: null, chip: null });
+// 左栏展开状态（caret 点击后触发重渲染/列表刷新）
+const asTreeUi = asMakeStore({});
 
 function AsideSelectionOverlay() {
   useAsideVersion(asUi);
@@ -990,6 +991,39 @@ function AsideTurnAction(props) {
   );
 }
 
+// 原生 Session 行 leading seat 的 caret：有题外话时出现，点击展开/收起主题列表。
+function AsideSidebarToggle(props) {
+  const sessionId = props && (props.sessionId || (props.session && props.session.sessionId));
+  const store = sessionId ? asStoreFor(sessionId) : null;
+  useAsideVersion(store || asSummary);
+  useAsideVersion(asSummary);
+  useAsideVersion(asTreeUi);
+  if (!sessionId) return null;
+  const entry = (asSummary.sessions || []).find((row) => row.sessionId === sessionId);
+  const count = entry ? entry.threads : store ? (store.threads || []).length : 0;
+  if (!count) return null;
+  const open = asTreeOpen(sessionId);
+  return h(
+    "button",
+    {
+      type: "button",
+      className: "dsa-row-toggle",
+      "data-dsa-ui": "1",
+      title: "题外话 (" + count + ")",
+      "aria-label": "展开/收起题外话（" + count + "）",
+      "aria-expanded": open ? "true" : "false",
+      onClick: (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        asTreeSetOpen(sessionId, !open);
+        asTreeUi.set({});
+        asTreeSchedule();
+      },
+    },
+    open ? "▾" : "▸",
+  );
+}
+
 // ── 挂载 ──────────────────────────────────────────────────────────────────
 
 function applyAside(ctx) {
@@ -1036,6 +1070,13 @@ function applyAside(ctx) {
         },
         AsideTurnAction,
       ),
+    );
+  } catch {
+    /* 忽略 */
+  }
+  try {
+    slots.inject("sidebar.session.row.leading", () =>
+      slots.register({ name: "sidebar.session.row.leading", id: "science-aside-row-toggle", order: 20 }, AsideSidebarToggle),
     );
   } catch {
     /* 忽略 */

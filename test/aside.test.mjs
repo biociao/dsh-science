@@ -322,7 +322,7 @@ async function main() {
   ok("无匹配返回空、空输入安全", t.asThreadsForTurn(threads, { turn: 7 }).length === 0 && t.asThreadsForTurn(undefined, turnObj).length === 0);
   ok("asTurnId 兼容对象/标量/缺省", t.asTurnId({ turn: 4 }) === "4" && t.asTurnId(9) === "9" && t.asTurnId(undefined) === "");
 
-  console.log("\n== 10. 源码注册三个 UI seat（DOM stub）==");
+  console.log("\n== 10. 源码注册四个 UI seat（DOM stub）==");
   const asideSrc = readFileSync(path.join(pkg, "client", "remote-hosts-ui", "src", "aside.js"), "utf8");
   const treeSrc = readFileSync(path.join(pkg, "client", "remote-hosts-ui", "src", "aside-tree.js"), "utf8");
   const registered = [];
@@ -453,6 +453,11 @@ async function main() {
   } catch (error) {
     applyFailure = error;
   }
+  const rowToggle = registered.find((entry) => entry.id === "science-aside-row-toggle");
+  ok(
+    "注册 Session 行 leading caret（题外话展开开关）",
+    rowToggle?.name === "sidebar.session.row.leading" && rowToggle?.order === 20,
+  );
   ok("无 DOM / 无 slots 时 plugin.apply 静默返回", applyFailure === null, applyFailure ? String(applyFailure) : "");
 }
 
