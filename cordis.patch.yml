@@ -173,6 +173,22 @@
           subagents: light
           subagentDepthStrong: 3
 
+    # 「题外话」（Aside）：宿主侧 REST API /dsh-science/aside/*（webServer 前缀路由），
+    # 线程存 $DSH_HOME/dsh-science/aside/<sessionId>.json；每轮经 ctx.llm.stream 独立调用，
+    # 不写 session log、不发 session 事件、不进入主会话上下文。客户端 UI 由同一 bundle
+    # 的 aside.js（Turn 便签 + 选区浮标 + 输入框入口）/ aside-tree.js（左栏折叠树）提供。
+    # 建议显式指定轻档模型（留空则回落全局默认模型）；model-tier 目前无法按 purpose 路由旁路调用。
+    - id: science-aside
+      name: dsh-science/engines/aside.mjs
+      config:
+        # model:
+        #   provider: zai-coding-cn
+        #   model: glm-5.3
+        maxThreadsPerSession: 50
+        maxRoundsPerThread: 10
+        maxAnswerTokens: 1600
+        maxConcurrent: 3
+
 # Optional: the research persona. It applies to ALL agents on the profile that
 # picks up this bundle. For per-agent scoping (the full 科学模式 experience),
 # prefer the agent-preset install path instead — see README.

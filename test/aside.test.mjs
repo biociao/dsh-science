@@ -1,0 +1,433 @@
+// dsh-science 「题外话」（Aside）单元测试 —— 宿主引擎 + 客户端 bundle/源码契约
+//
+// 覆盖：
+//   1. 宿主：create → poll → list → ask → update → delete/clear，sidecar 落盘与损坏备份；
+//      上限/校验错误、HTTP 路由来源校验（405/403/404）。
+//   2. 客户端：bundle 可加载、_asideTest 纯函数；aside.js/aside-tree.js 注册三个 UI seat
+//      （turnTail 便签 / shell.overlay 选区浮标 / composer.dock 入口）且无 DOM 时 apply 静默。
+// 全部 headless、零依赖。用法：node test/aside.test.mjs
+
+import { mkdtemp, rm, writeFile, mkdir, readdir, readFile } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { EventEmitter } from "node:events";
+import vm from "node:vm";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const pkg = path.join(here, "..");
+
+let passed = 0;
+let failures = 0;
+function ok(name, cond, extra = "") {
+  if (cond) {
+    passed += 1;
+    console.log(`  ✔ ${name}${extra ? " — " + extra : ""}`);
+  } else {
+    failures += 1;
+    console.error(`  ✗ ${name}${extra ? " — " + extra : ""}`);
+  }
+}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// ── 宿主引擎测试 ──────────────────────────────────────────────────────────
+
+const { apply, _test, name, inject } = await import(path.join(pkg, "engines", "aside.mjs"));
+
+function createCtx(llmStream) {
+  const routes = [];
+  const disposers = [];
+  const ctx = {
+    get(service) {
+      if (service === "webServer") {
+        return {
+          register(definition) {
+            routes.push(definition);
+            return () => {};
+          },
+        };
+      }
+      if (service === "llm") return { stream: llmStream };
+      if (service === "agentDefaultModel") {
+        return { currentSelection: () => ({ provider: "test-provider", model: "test-model" }) };
+      }
+      return undefined;
+    },
+    on(event, fn) {
+      if (event === "dispose") disposers.push(fn);
+    },
+  };
+  return { ctx, routes, disposers };
+}
+
+function fakeStream(chunks = ["批次效应是不同批次引入的系统偏差。", "它会让不同批次的样本不能直接比较。"]) {
+  return async function* stream() {
+    for (const text of chunks) {
+      yield { type: "text-delta", text };
+      await sleep(3);
+    }
+    yield { type: "finish", kind: "stop" };
+  };
+}
+
+function callRoute(route, method, body, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const req = new EventEmitter();
+    req.method = headers.__method || "POST";
+    req.url = "/dsh-science/aside/" + method;
+    req.headers = { host: "127.0.0.1:4321", ...headers };
+    delete req.headers.__method;
+    req.destroy = () => {};
+    const res = {
+      statusCode: 0,
+      writeHead(code) {
+        this.statusCode = code;
+      },
+      end(payload) {
+        try {
+          resolve({ status: this.statusCode, body: JSON.parse(payload) });
+        } catch (error) {
+          reject(error);
+        }
+      },
+    };
+    try {
+      route.handler(req, res);
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    if (body !== undefined) req.emit("data", JSON.stringify(body));
+    req.emit("end");
+  });
+}
+
+async function main() {
+  const home = await mkdtemp(path.join(os.tmpdir(), "dsh-aside-test-"));
+  const previousHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = home;
+  try {
+    console.log("\n== 1. 宿主契约与配置 ==");
+    ok("name = science-aside", name === "science-aside");
+    ok("inject 含 webServer", Array.isArray(inject) && inject.includes("webServer"));
+    const defaults = _test.resolveConfig({});
+    ok("默认配置：50 线程 / 10 轮 / 1600 tokens", defaults.maxThreads === 50 && defaults.maxRounds === 10 && defaults.maxAnswerTokens === 1600);
+    ok("默认 sidecar 目录在 $DSH_HOME/dsh-science/aside", defaults.stateDir === path.join(home, "dsh-science", "aside"), defaults.stateDir);
+
+    const { ctx, routes } = createCtx(fakeStream());
+    const app = apply(ctx, { maxThreadsPerSession: 1, maxRoundsPerThread: 2, timeoutMs: 5000 });
+    ok("注册前缀路由 /dsh-science/aside", routes.length === 1 && routes[0].kind === "prefix" && routes[0].path === "/dsh-science/aside");
+
+    const sessionA = "session-aside-a";
+    console.log("\n== 2. 创建 → 轮询 → 落盘 ==");
+    const created = await app.handlers.create({
+      sessionId: sessionA,
+      anchor: { turn: "4", turnPreview: "batch effect 是什么？" },
+      quote: { text: "batch effect", context: "……批次效应……" },
+      question: "batch effect 是什么？",
+    });
+    ok("create 返回 thread + roundId", Boolean(created.thread?.id) && Boolean(created.roundId));
+    ok("首轮初始为 thinking", created.thread.rounds[0].state === "thinking");
+    let polled;
+    for (let i = 0; i < 200; i += 1) {
+      polled = app.handlers.poll({ roundId: created.roundId });
+      if (polled.state !== "thinking") break;
+      await sleep(10);
+    }
+    ok("poll 最终 done 且带答案", polled.state === "done" && polled.text.includes("批次效应"), polled.state + " / " + String(polled.text).slice(0, 20));
+    const listed = await app.handlers.list({ sessionId: sessionA });
+    ok("list 返回 1 条线程、答案已落盘", listed.threads.length === 1 && listed.threads[0].rounds[0].state === "done" && listed.threads[0].rounds[0].answer.length > 0);
+    const file = path.join(home, "dsh-science", "aside", encodeURIComponent(sessionA) + ".json");
+    ok("sidecar 文件存在且为 schema 1", existsSync(file));
+    const rawDoc = JSON.parse(readFileSync(file, "utf8"));
+    ok("sidecar schema = 1 且含线程", rawDoc.schema === 1 && rawDoc.threads.length === 1);
+
+    console.log("\n== 3. 追问 / 锚点回填 / 上限 ==");
+    const asked = await app.handlers.ask({ sessionId: sessionA, threadId: created.thread.id, question: "那 ComBat 怎么选参数？" });
+    let askedPoll;
+    for (let i = 0; i < 200; i += 1) {
+      askedPoll = app.handlers.poll({ roundId: asked.roundId });
+      if (askedPoll.state !== "thinking") break;
+      await sleep(10);
+    }
+    ok("追问轮完成", askedPoll.state === "done" && askedPoll.text.length > 0);
+    const afterAsk = await app.handlers.list({ sessionId: sessionA });
+    ok("线程共 2 轮", afterAsk.threads[0].rounds.length === 2);
+    const updated = await app.handlers.update({ sessionId: sessionA, threadId: created.thread.id, anchorSeq: 128 });
+    ok("update 回填 anchorSeq", updated.thread.anchor.seq === 128);
+    let limitError = null;
+    try {
+      await app.handlers.create({
+        sessionId: sessionA,
+        anchor: { turn: "5" },
+        quote: { text: "x" },
+        question: "再来一条",
+      });
+    } catch (error) {
+      limitError = error;
+    }
+    ok("线程数上限生效", limitError && String(limitError.code).includes("aside/limit"), limitError ? limitError.code : "no error");
+    let roundLimit = null;
+    try {
+      await app.handlers.ask({ sessionId: sessionA, threadId: created.thread.id, question: "第三轮" });
+    } catch (error) {
+      roundLimit = error;
+    }
+    ok("轮次上限生效", roundLimit && String(roundLimit.code).includes("aside/limit"), roundLimit ? roundLimit.code : "no error");
+
+    console.log("\n== 4. summary / 删除 / clear / 校验 ==");
+    const summary = await app.handlers.summary();
+    ok("summary 返回有线程的会话", summary.some((row) => row.sessionId === sessionA && row.threads === 1));
+    await app.handlers.delete({ sessionId: sessionA, threadId: created.thread.id });
+    ok("delete 后 list 为空", (await app.handlers.list({ sessionId: sessionA })).threads.length === 0);
+    await app.handlers.ask({ sessionId: "session-aside-b", threadId: "missing", question: "x" }).catch(() => {});
+    const sessionB = "session-aside-b";
+    const createdB = await app.handlers.create({
+      sessionId: sessionB,
+      anchor: { turn: "1" },
+      quote: { text: "SNP" },
+      question: "SNP 是什么？",
+    });
+    await app.handlers.clear({ sessionId: sessionB });
+    ok("clear 后文件删除且 list 为空", (await app.handlers.list({ sessionId: sessionB })).threads.length === 0);
+    ok("clear 后 summary 不含该会话", !(await app.handlers.summary()).some((row) => row.sessionId === sessionB));
+    let badQuote = null;
+    try {
+      await app.handlers.create({ sessionId: sessionB, anchor: { turn: "1" }, quote: { text: "x".repeat(5000) }, question: "q" });
+    } catch (error) {
+      badQuote = error;
+    }
+    ok("超长问题/引用被拒绝", badQuote && String(badQuote.code).startsWith("aside/"), badQuote ? badQuote.code : "no error");
+    void createdB;
+
+    console.log("\n== 5. 损坏文件备份 ==");
+    const corruptSession = "session-aside-corrupt";
+    const corruptFile = path.join(home, "dsh-science", "aside", encodeURIComponent(corruptSession) + ".json");
+    await mkdir(path.dirname(corruptFile), { recursive: true });
+    await writeFile(corruptFile, "{ not json", "utf8");
+    const corrupted = await app.handlers.list({ sessionId: corruptSession });
+    ok("损坏 sidecar 读为空而非抛错", Array.isArray(corrupted.threads) && corrupted.threads.length === 0);
+    const entries = await readdir(path.dirname(corruptFile));
+    ok("损坏文件被重命名为 .corrupt-*.json", entries.some((entry) => entry.includes(".corrupt-")), entries.join(","));
+
+    console.log("\n== 6. HTTP 路由围栏 ==");
+    const route = routes[0];
+    const getResponse = await callRoute(route, "list", undefined, { __method: "GET" });
+    ok("GET → 405", getResponse.status === 405);
+    const crossSite = await callRoute(route, "list", { sessionId: sessionA }, { "sec-fetch-site": "cross-site" });
+    ok("跨站来源 → 403", crossSite.status === 403);
+    const unknown = await callRoute(route, "nope", {});
+    ok("未知方法 → 404", unknown.status === 404 && unknown.body.ok === false);
+    const okRoute = await callRoute(route, "config", undefined);
+    ok("config → 200 + 有效模型/上限", okRoute.status === 200 && okRoute.body.ok === true && okRoute.body.value.model?.provider === "test-provider");
+
+    console.log("\n== 7. dispose 中止在途生成 ==");
+    let streamAborted = false;
+    const slowCtx = createCtx(async function* slow(options) {
+      try {
+        yield { type: "text-delta", text: "slow" };
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(resolve, 500);
+          options?.signal?.addEventListener?.(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              reject(new Error("aborted"));
+            },
+            { once: true },
+          );
+        });
+        yield { type: "text-delta", text: " done" };
+      } finally {
+        if (options?.signal?.aborted) streamAborted = true;
+      }
+    });
+    const slowApp = apply(slowCtx.ctx, {});
+    const slow = await slowApp.handlers.create({
+      sessionId: "session-aside-slow",
+      anchor: { turn: "1" },
+      quote: { text: "x" },
+      question: "慢一点",
+    });
+    await sleep(30);
+    slowApp.dispose();
+    await sleep(30);
+    ok("dispose 后 inflight 被中止（后续 poll 不返回 thinking）", streamAborted || slowApp.handlers.poll({ roundId: slow.roundId }).state !== "thinking");
+  } finally {
+    if (previousHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previousHome;
+    await rm(home, { recursive: true, force: true }).catch(() => {});
+  }
+
+  // ── 客户端 bundle + 源码注册测试 ──────────────────────────────────────
+
+  console.log("\n== 8. client bundle 契约 ==");
+  const bundlePath = path.join(pkg, "client", "remote-hosts-ui", "lib", "client.js");
+  const bundle = readFileSync(bundlePath, "utf8");
+  let loaded = null;
+  const sandbox = {
+    window: { __ModuleLoader__: { load: (mod) => { loaded = mod; } } },
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    fetch: async () => ({ status: 200, json: async () => ({ ok: true }) }),
+    navigator: { platform: "darwin" },
+  };
+  vm.createContext(sandbox);
+  let loadError = null;
+  try {
+    vm.runInContext(bundle, sandbox, { filename: "dsh-science-client.js" });
+  } catch (error) {
+    loadError = error;
+  }
+  ok("bundle 可执行", loadError === null && loaded && typeof loaded.factory === "function", loadError ? String(loadError) : "");
+  const reactStub = {
+    createElement: () => ({}),
+    useState: (init) => [typeof init === "function" ? init() : init, () => {}],
+    useEffect: () => {},
+    useMemo: (factory) => factory(),
+    useCallback: (fn) => fn,
+    useRef: (value) => ({ current: value }),
+    useSyncExternalStore: () => 0,
+  };
+  const plugin = loaded.factory((name) => (name === "react" ? reactStub : undefined));
+  ok("plugin 暴露 _asideTest", plugin?._asideTest && typeof plugin._asideTest.asGroupByTurn === "function");
+  const t = plugin._asideTest;
+  ok("asPreview 折叠空白并截断", t.asPreview("  a\n\n b  ", 10) === "a b");
+  ok("asEscapeHtml 转义 < > & \" '", t.asEscapeHtml(`<a>&"'`) === "&lt;a&gt;&amp;&quot;&#39;");
+  ok("asClamp 夹取", t.asClamp(120, 10, 100) === 100 && t.asClamp("bad", 10, 100) === 10);
+  ok("asTurnId 兼容 TurnLocation 对象与标量", t.asTurnId({ turn: 4, steps: [] }) === "4" && t.asTurnId("9") === "9");
+  const grouped = t.asGroupByTurn([
+    { id: "t2", anchor: { turn: "9" }, rounds: [] },
+    { id: "t1", anchor: { turn: "4" }, rounds: [] },
+    { id: "t3", anchor: { turn: "4" }, rounds: [] },
+  ]);
+  ok("asGroupByTurn 按 turn 升序分组", grouped.length === 2 && grouped[0].turn === "4" && grouped[0].threads.length === 2 && grouped[1].turn === "9");
+  const normalized = t.asNormalizeThread({ id: "x", anchor: { turn: 3, seq: 7 }, rounds: [{ id: "r", question: "q", state: "done", answer: "a" }] });
+  ok("asNormalizeThread 归一化 anchor/rounds", normalized.anchor.turn === "3" && normalized.anchor.seq === 7 && normalized.rounds[0].state === "done");
+
+  console.log("\n== 9. 便签归属（TurnLocation 回归）==");
+  const threads = [
+    { id: "a", anchor: { turn: "4" }, rounds: [] },
+    { id: "b", anchor: { turn: 9 }, rounds: [] },
+    { id: "c", anchor: { turn: "4" }, rounds: [] },
+  ];
+  const turnObj = { turn: 4, steps: [], status: "closed" };
+  const matched = t.asThreadsForTurn(threads, turnObj);
+  ok("TurnLocation 对象按 turn.turn 命中便签", matched.length === 2 && matched.map((x) => x.id).join(",") === "a,c", matched.map((x) => x.id).join(","));
+  ok("标量 turn 同样命中", t.asThreadsForTurn(threads, "4").length === 2);
+  ok("无匹配返回空、空输入安全", t.asThreadsForTurn(threads, { turn: 7 }).length === 0 && t.asThreadsForTurn(undefined, turnObj).length === 0);
+  ok("asTurnId 兼容对象/标量/缺省", t.asTurnId({ turn: 4 }) === "4" && t.asTurnId(9) === "9" && t.asTurnId(undefined) === "");
+
+  console.log("\n== 10. 源码注册三个 UI seat（DOM stub）==");
+  const asideSrc = readFileSync(path.join(pkg, "client", "remote-hosts-ui", "src", "aside.js"), "utf8");
+  const treeSrc = readFileSync(path.join(pkg, "client", "remote-hosts-ui", "src", "aside-tree.js"), "utf8");
+  const registered = [];
+  const effects = [];
+  const fakeSlots = {
+    inject(name, callback) {
+      const disposer = callback();
+      if (typeof disposer === "function") registered.push({ name, disposer });
+    },
+    register(definition) {
+      registered.push(definition);
+      return () => {};
+    },
+  };
+  const styleNode = () => ({
+    dataset: {},
+    setAttribute() {},
+    appendChild() {},
+    addEventListener() {},
+    classList: { add() {}, remove() {} },
+    style: {},
+    textContent: "",
+  });
+  const documentStub = {
+    head: { appendChild() {} },
+    body: {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createElement: () => styleNode(),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const clientSandbox = {
+    React: reactStub,
+    h: () => ({}),
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    fetch: async () => ({ json: async () => ({ ok: true, value: { sessions: [], threads: [] } }) }),
+    navigator: { clipboard: { writeText: async () => {} } },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    document: documentStub,
+    window: { getSelection: () => null, innerWidth: 1200, innerHeight: 800, setTimeout, addEventListener() {} },
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+    requestAnimationFrame: (fn) => { fn(); return 0; },
+    CSS: { escape: (value) => String(value) },
+  };
+  clientSandbox.globalThis = clientSandbox;
+  vm.createContext(clientSandbox);
+  const source = `${asideSrc}\n${treeSrc}\n;globalThis.__applyAside = applyAside; globalThis.__applyAsideTree = applyAsideTree;\n`;
+  let sourceError = null;
+  try {
+    vm.runInContext(source, clientSandbox, { filename: "aside-src.js" });
+  } catch (error) {
+    sourceError = error;
+  }
+  ok("aside 源码可在 DOM stub 下执行", sourceError === null, sourceError ? String(sourceError) : "");
+  const ctx = {
+    get(service) {
+      if (service === "slots") return fakeSlots;
+      if (service === "sessions") return { binding: () => undefined };
+      if (service === "uiWorkspace") return {};
+      return undefined;
+    },
+    effect(fn) {
+      const disposer = fn();
+      effects.push(disposer);
+    },
+  };
+  if (sourceError === null) {
+    clientSandbox.__applyAside(ctx);
+    clientSandbox.__applyAsideTree(ctx);
+  }
+  const ids = registered.map((entry) => entry.id).filter(Boolean);
+  ok("注册 turnTail 便签 seat", ids.includes("science-aside-turn-note"));
+  ok("注册 shell.overlay 选区浮标", ids.includes("science-aside-overlay"));
+  ok("注册回合操作行入口（与「在新对话中分支」同排）", ids.includes("science-aside-turn-action"));
+  const turnDef = registered.find((entry) => entry.id === "science-aside-turn-note");
+  ok("turnTail 使用 order 30 且带 inject", turnDef?.name === "conversation.chat.turnTail" && turnDef?.order === 30 && typeof turnDef?.inject === "function");
+  const actionDef = registered.find((entry) => entry.id === "science-aside-turn-action");
+  ok(
+    "assistant-actions 使用 order 100 且带 inject",
+    actionDef?.name === "conversation.chat.assistant-actions" && actionDef?.order === 100 && typeof actionDef?.inject === "function",
+  );
+  const appCtx = { get: () => undefined, effect: undefined, on: () => {} };
+  let applyFailure = null;
+  try {
+    plugin.apply(appCtx);
+  } catch (error) {
+    applyFailure = error;
+  }
+  ok("无 DOM / 无 slots 时 plugin.apply 静默返回", applyFailure === null, applyFailure ? String(applyFailure) : "");
+}
+
+main()
+  .then(() => {
+    console.log(`\n通过 ${passed}，失败 ${failures}`);
+    if (failures > 0) process.exit(1);
+  })
+  .catch((error) => {
+    console.error("测试异常：", error);
+    process.exit(1);
+  });

@@ -114,7 +114,7 @@ echo "== 5/7 组合检查（--dump-config）=="
 if ! OUT="$(dsh --profile web --dump-config 2>&1)"; then
   echo "$OUT"; exit 1
 fi
-for row in science-research-loop science-artifact-registry science-remote-compute science-remote-hosts-ui science-scientific-reviewer science-research-workbench science-workbench-ui science-roadmap science-roadmap-ui science-sidebar-ui biomni-registry biomni-retriever biomni-plan biomni-reflect model-tier model-tier-ui preset-science preset-biomni; do
+for row in science-research-loop science-artifact-registry science-remote-compute science-remote-hosts-ui science-scientific-reviewer science-research-workbench science-workbench-ui science-roadmap science-roadmap-ui science-sidebar-ui science-aside biomni-registry biomni-retriever biomni-plan biomni-reflect model-tier model-tier-ui preset-science preset-biomni; do
   grep -q "$row" <<< "$OUT" && echo "   行 $row 已合入组合 ✓" || { echo "   行 $row 缺失 ✗"; exit 1; }
 done
 

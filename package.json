@@ -91,7 +91,7 @@
     }
   },
   "scripts": {
-    "test": "node scripts/smoke-test.mjs && node scripts/biomni-smoke-test.mjs && node packages/dsh-model-tier/test/model-tier.test.mjs && node test/scientific-reviewer.test.mjs && node test/roadmap.test.mjs && node test/http-guard.test.mjs && node test/sidebar-ui.test.mjs && node test/sidebar-client.test.mjs && node scripts/build-client-bundle.mjs --check && node scripts/build-preset-bundles.mjs --check && node scripts/validate-presets.mjs && node test/validate-presets.test.mjs && node scripts/validate-skill-packs.mjs",
+    "test": "node scripts/smoke-test.mjs && node scripts/biomni-smoke-test.mjs && node packages/dsh-model-tier/test/model-tier.test.mjs && node test/scientific-reviewer.test.mjs && node test/roadmap.test.mjs && node test/http-guard.test.mjs && node test/sidebar-ui.test.mjs && node test/sidebar-client.test.mjs && node test/aside.test.mjs && node scripts/build-client-bundle.mjs --check && node scripts/build-preset-bundles.mjs --check && node scripts/validate-presets.mjs && node test/validate-presets.test.mjs && node scripts/validate-skill-packs.mjs",
     "test:presets": "node scripts/validate-presets.mjs",
     "test:stability": "node scripts/stability-test.mjs",
     "sync": "bash scripts/sync-engines.sh",

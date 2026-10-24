@@ -249,9 +249,14 @@ function apply(ctx) {
   applyWorkbench(ctx)
   // 技术路线图画布（节点/关系/版本管理），来自同一 bundle 的 roadmap.js（拼接注入）
   applyRoadmap(ctx)
+  // 「题外话」：Turn 便签 + 选区浮标 + 输入框入口（aside.js），左栏 session 下折叠树（aside-tree.js）
+  applyAside(ctx)
+  applyAsideTree(ctx)
 }
 
 // 构建脚本会把 `module.exports = plugin` 追加到包装末尾（factory 内导出）。
 const plugin = { name: "remote-hosts-ui", inject: ["slots"], apply }
 // 侧栏增强的纯函数（无 DOM）暴露给 Node 侧单测：test/sidebar-client.test.mjs
 plugin._sidebarTest = sbTest
+// 「题外话」的纯函数/契约（无 DOM），供 test/aside.test.mjs 复用
+plugin._asideTest = asTest
