@@ -67,6 +67,16 @@ function asSessionOccurrences() {
   return out;
 }
 
+function debugLocate(entry) {
+  try {
+    if (typeof window === "undefined") return;
+    window.__dshAsideDebug = window.__dshAsideDebug || {};
+    window.__dshAsideDebug.lastLocate = { at: new Date().toISOString(), ...entry };
+  } catch {
+    /* 忽略 */
+  }
+}
+
 function asLocateThread(ctx, sessionId, thread) {
   const store = asStoreFor(sessionId);
   if (store) store.setFocus(thread.id);
@@ -91,7 +101,30 @@ function asLocateThread(ctx, sessionId, thread) {
 
   const tryScroll = () => {
     const root = asSessionRoot(sessionId);
-    if (!root) return false;
+    // 便签本身优先：它就是用户要看的题外话位置（且不受轮次 DOM 是否虚拟挂载影响）
+    const note =
+      (root && root.querySelector('[data-aside-turn="' + asCssEscape(turn) + '"]')) ||
+      document.querySelector(
+        '[data-aside-turn="' + asCssEscape(turn) + '"][data-session="' + asCssEscape(sessionId) + '"]',
+      );
+    if (note) {
+      try {
+        note.scrollIntoView({ block: "center", behavior: "smooth" });
+      } catch {
+        try {
+          note.scrollIntoView();
+        } catch {
+          /* 忽略 */
+        }
+      }
+      flashNote(2);
+      debugLocate({ sessionId, turn, seq, navigated, via: "note", ok: true });
+      return true;
+    }
+    if (!root) {
+      debugLocate({ sessionId, turn, seq, navigated, via: "root-missing", ok: false });
+      return false;
+    }
     const el = root.querySelector('[data-chat-turn="' + asCssEscape(turn) + '"]');
     if (!el) return false;
     try {
@@ -104,6 +137,7 @@ function asLocateThread(ctx, sessionId, thread) {
       }
     }
     flashNote(6);
+    debugLocate({ sessionId, turn, seq, navigated, via: "turn", ok: true });
     return true;
   };
 
@@ -136,7 +170,8 @@ function asLocateThread(ctx, sessionId, thread) {
         /* 继续重试：该轮可能已在当前窗口内 */
       }
     }
-    if (attempts < 20) setTimeout(tick, navigated && attempts < 4 ? 250 : 150);
+    if (attempts < 40) setTimeout(tick, navigated && attempts < 4 ? 250 : 160);
+    else debugLocate({ sessionId, turn, seq, navigated, via: "timeout", ok: false, root: Boolean(asSessionRoot(sessionId)) });
   };
   setTimeout(tick, navigated ? 320 : 0);
 }
@@ -155,7 +190,12 @@ function asBuildThreadList(ctx, sessionId, threads) {
     item.title = "第 " + turn + " 轮 · " + question;
     item.appendChild(asEl("span", "dsa-thread-turn", turn ? "第" + turn + "轮" : "题外话"));
     item.appendChild(asEl("span", "dsa-thread-q", asPreview(question, 44)));
-    item.addEventListener("click", () => asLocateThread(ctx, sessionId, thread));
+    item.__dsaLocate = () => asLocateThread(ctx, sessionId, thread);
+    item.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      item.__dsaLocate();
+    });
     list.appendChild(item);
   }
   return list;
@@ -182,13 +222,16 @@ function asEnsureInjectedToggle(ctx, row, sessionId, count) {
   toggle.textContent = open ? "▾" : "▸";
   toggle.title = "题外话 (" + count + ")";
   toggle.setAttribute("aria-expanded", open ? "true" : "false");
-  toggle.onclick = (event) => {
-    event.stopPropagation();
-    event.preventDefault();
+  toggle.__dsaToggle = () => {
     asTreeSetOpen(sessionId, !asTreeOpen(sessionId));
     asTreeUi.set({});
     asTreeSchedule();
   };
+  toggle.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    toggle.__dsaToggle();
+  });
 }
 
 function asRemoveThreadListAfter(row) {
@@ -273,9 +316,39 @@ function applyAsideTree(ctx) {
   if (asTreeApplied) return;
   asTreeApplied = true;
   asTreeContext = ctx;
+  try {
+    if (typeof window !== "undefined") {
+      window.__dshAsideDebug = window.__dshAsideDebug || {};
+      window.__dshAsideDebug.tree = { appliedAt: new Date().toISOString() };
+    }
+  } catch {
+    /* 忽略 */
+  }
   const unsubBus = asSubscribeBus(asTreeSchedule);
   const unsubSummary = asSummary.subscribe(asTreeSchedule);
   const unsubTreeUi = asTreeUi.subscribe(asTreeSchedule);
+  // dsh-science 侧栏增强在 document capture 阶段拦截了 [data-dshsci-session] 内的点击
+  // （直接 openSession）。置顶/最近行的 caret 与主题项需要先于它处理，因此挂在 window
+  // capture 上（window 比 document 更早），并 stopImmediatePropagation。
+  const onWindowCaptureClick = (event) => {
+    const target = event.target;
+    if (!target || typeof target.closest !== "function") return;
+    const toggle = target.closest('[data-dsa-row-toggle="1"]');
+    if (toggle) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (typeof toggle.__dsaToggle === "function") toggle.__dsaToggle();
+      return;
+    }
+    const item = target.closest(".dsa-thread-item");
+    if (item) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (typeof item.__dsaLocate === "function") item.__dsaLocate();
+    }
+  };
+  window.addEventListener("click", onWindowCaptureClick, true);
+
   const observer = new MutationObserver((records) => {
     for (const record of records) {
       const target = record.target;
@@ -294,6 +367,7 @@ function applyAsideTree(ctx) {
   asTreeSchedule();
   const cleanup = () => {
     observer.disconnect();
+    window.removeEventListener("click", onWindowCaptureClick, true);
     unsubBus();
     unsubSummary();
     unsubTreeUi();

@@ -393,8 +393,10 @@ function asResumePolling(store) {
 
 function asCurrentSessionId() {
   try {
+    // 注意：data-conversation-region="chat" 与 data-conversation-session 在同一个根元素上，
+    // 必须用复合选择器（后代选择器会匹配不到 → 误判当前会话并触发不必要的 openSession）。
     const el =
-      document.querySelector('[data-conversation-region="chat"] [data-conversation-session]') ||
+      document.querySelector('[data-conversation-region="chat"][data-conversation-session]') ||
       document.querySelector("[data-conversation-session]");
     return el ? String(el.getAttribute("data-conversation-session") || "") : "";
   } catch {
