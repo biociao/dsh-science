@@ -143,9 +143,12 @@ function asLocateThread(ctx, sessionId, thread) {
 
   let navigated = false;
   try {
-    if (asCurrentSessionId() !== String(sessionId)) {
+    const currentRoot = asSessionRoot(sessionId);
+    const rootVisible = Boolean(currentRoot && typeof currentRoot.getClientRects === "function" && currentRoot.getClientRects().length > 0);
+    if (asCurrentSessionId() !== String(sessionId) || !rootVisible) {
       const workspace = ctx.get("uiWorkspace");
       if (workspace && typeof workspace.openSession === "function") {
+        // openSession 会同时把主面板切回 Conversation（其内部 selectPanel(null)）。
         workspace.openSession(sessionId);
         navigated = true;
       }
@@ -190,6 +193,9 @@ function asBuildThreadList(ctx, sessionId, threads) {
     item.title = "第 " + turn + " 轮 · " + question;
     item.appendChild(asEl("span", "dsa-thread-turn", turn ? "第" + turn + "轮" : "题外话"));
     item.appendChild(asEl("span", "dsa-thread-q", asPreview(question, 44)));
+    item.setAttribute("data-session", sessionId);
+    item.setAttribute("data-turn", turn);
+    item.setAttribute("data-thread", thread.id);
     item.__dsaLocate = () => asLocateThread(ctx, sessionId, thread);
     item.addEventListener("click", (event) => {
       event.preventDefault();
@@ -344,7 +350,26 @@ function applyAsideTree(ctx) {
     if (item) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (typeof item.__dsaLocate === "function") item.__dsaLocate();
+      const sid = String(item.getAttribute("data-session") || "");
+      const tid = String(item.getAttribute("data-thread") || "");
+      const store = sid ? asStoreFor(sid) : null;
+      const thread = store && store.threads ? store.threads.find((entry) => entry.id === tid) : undefined;
+      try {
+        window.__dshAsideDebug = window.__dshAsideDebug || {};
+        window.__dshAsideDebug.lastClick = {
+          at: new Date().toISOString(),
+          sessionId: sid,
+          threadId: tid,
+          dataturn: item.getAttribute("data-turn"),
+          hasStore: Boolean(store),
+          hasThread: Boolean(thread),
+          phase: store ? store.phase : "no-store",
+        };
+      } catch {
+        /* 忽略 */
+      }
+      if (thread && asTreeContext) asLocateThread(asTreeContext, sid, thread);
+      else if (typeof item.__dsaLocate === "function") item.__dsaLocate();
     }
   };
   window.addEventListener("click", onWindowCaptureClick, true);
