@@ -152,10 +152,19 @@ console.log("\n== 4. 端到端自动评审（mock ctx）==");
   await new Promise((r) => setTimeout(r, 150));
   ok("子代理会话跳过评审", streamCalls.length === 0);
 
-  // 主会话：假设更新 → 自动评审
+  // 主会话：假设更新 → 自动评审。
+  // 注意：一次评审的落盘分三步（reviews/R01 + manifest → gate 标记 → 防抖状态 state.json），
+  // 必须等三步全部完成再断言/进入下一段，否则 minIntervalSec 段可能读到旧的 lastReviewAt
+  // 而误触发第二次评审（本用例曾在 CI 上以 ~40% 概率抖动）。
   await fire("main");
-  const done = await waitFor(async () => (await fsp.readFile(path.join(root, "research-manifest.json"), "utf8")).includes('"R01"'));
-  ok("评审完成并落盘", done);
+  const done = await waitFor(async () => {
+    const manifestText = await fsp.readFile(path.join(root, "research-manifest.json"), "utf8").catch(() => "");
+    if (!manifestText.includes('"R01"')) return false;
+    if (!(await fsp.stat(path.join(root, ".reviewer", "gate")).then(() => true, () => false))) return false;
+    const stateRaw = await fsp.readFile(path.join(root, ".reviewer", "state.json"), "utf8").catch(() => "");
+    try { return (Number(JSON.parse(stateRaw).lastReviewAt) || 0) > 0 } catch { return false }
+  });
+  ok("评审完成并落盘（manifest / gate / 防抖状态）", done);
   ok("评审模型透传 config.model", streamCalls.length === 1 && streamCalls[0].provider === "p-strong" && streamCalls[0].model === "m-strong" && streamCalls[0].reasoningEffort === "high", `${streamCalls[0]?.provider}/${streamCalls[0]?.model}`);
   const m2 = JSON.parse(await fsp.readFile(path.join(root, "research-manifest.json"), "utf8"));
   ok("manifest.reviews 登记 + testing 假设被终结", m2.reviews.length === 1 && m2.reviews[0].verdict === "supported" && m2.hypotheses[0].status === "supported");

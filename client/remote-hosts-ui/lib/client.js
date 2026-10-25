@@ -137,6 +137,18 @@ const SIDEBAR_CSS = `
 .dshsci-hover-chip{margin-inline-start:auto;padding:0 6px;border-radius:99px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:16px}
 .dshsci-toast{position:fixed;left:50%;bottom:34px;transform:translateX(-50%);z-index:2147483000;max-width:520px;padding:8px 14px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-2,#fff);color:var(--dsw-alias-label-primary);box-shadow:0 10px 34px rgba(0,0,0,.18);font-size:12px;line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dshsci-toast.is-error{color:var(--dsw-alias-state-error-primary)}
+/* 「找到项目」定位高亮：原生会话行与注入的置顶/最近行共用一个脉冲动画，
+   用主题色描边 + 淡底色，亮/暗主题都可见；动画结束后移除类名以便再次触发。
+   每个关键帧都带一条不用 color-mix 的兜底声明（旧 Chromium 忽略 color-mix 行）。 */
+.dshsci-find-hit{animation:dshsci-find-pulse 1.9s ease-out 1}
+@keyframes dshsci-find-pulse{
+0%{background:var(--dsw-alias-interactive-bg-hover,rgba(120,160,255,.28));background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 34%,transparent);box-shadow:inset 0 0 0 2px var(--dsw-alias-state-business-primary)}
+55%{background:var(--dsw-alias-interactive-bg-hover,rgba(120,160,255,.14));background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 16%,transparent);box-shadow:inset 0 0 0 2px var(--dsw-alias-state-business-primary)}
+100%{background:transparent;box-shadow:inset 0 0 0 2px transparent}
+}
+@media (prefers-reduced-motion:reduce){
+.dshsci-find-hit{animation:none;background:var(--dsw-alias-interactive-bg-hover,rgba(120,160,255,.18));background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 20%,transparent);box-shadow:inset 0 0 0 2px var(--dsw-alias-state-business-primary)}
+}
 `
 
 // ── 纯函数（无 DOM；供 test/sidebar-client.test.mjs 通过 plugin._sidebarTest 断言）──
@@ -242,6 +254,67 @@ function sbNormalizePins(raw) {
   return out
 }
 
+// ── 「找到项目」的轮转顺序（置顶 → 工作区 → 最近）──
+// 同一个会话可以同时出现在三个 section 里：置顶项目展开后的内联会话、原生工作区分组
+// 里的会话行、以及「最近」聚合列表。按钮每次点击按这个顺序前进一步，跳过不存在的栏。
+const SB_FIND_SECTIONS = ["pinned", "workspace", "recents"]
+const SB_FIND_LABELS = { pinned: "置顶", workspace: "工作区", recents: "最近" }
+
+/** 从 `lastKind` 之后按 SB_FIND_SECTIONS 顺序找下一个可用的栏；没有可用栏时返回 null。 */
+function sbFindNextSection(lastKind, available) {
+  const list = Array.isArray(available) ? available : []
+  const start = lastKind && SB_FIND_SECTIONS.indexOf(lastKind) >= 0 ? SB_FIND_SECTIONS.indexOf(lastKind) + 1 : 0
+  for (let step = 0; step < SB_FIND_SECTIONS.length; step += 1) {
+    const kind = SB_FIND_SECTIONS[(start + step) % SB_FIND_SECTIONS.length]
+    if (list.indexOf(kind) >= 0) return kind
+  }
+  return null
+}
+
+/** 路径归一化：统一分隔符、去掉末尾 `/`（用于按 cwd 反查工作区时的比较）。 */
+function sbNormalizePathKey(value) {
+  let text = String(value === undefined || value === null ? "" : value).trim().replace(/\\/g, "/")
+  if (text.length > 1) text = text.replace(/\/+$/, "")
+  return text
+}
+
+/**
+ * 按会话 cwd 反查工作区：工作区快照的 `sessionIds` 可能滞后于新建会话（或该会话属于
+ * 已迁移目录），此时用 cwd 与工作区 path 做归一化比较兜底。
+ * @returns 命中的工作区条目，或 null。
+ */
+function sbFindWorkspaceByCwd(workspaces, cwd) {
+  const key = sbNormalizePathKey(cwd)
+  if (!key || !Array.isArray(workspaces)) return null
+  for (const workspace of workspaces) {
+    if (workspace && sbNormalizePathKey(workspace.path) === key) return workspace
+  }
+  return null
+}
+
+/**
+ * 工作区树按**路径前缀**嵌套（DSH 的 workspace-tree）：列出一个工作区的祖先工作区
+ * （路径是其父目录的工作区），按路径长度升序。祖先分组折叠时子工作区行不会渲染，
+ * 定位前需要逐级展开。
+ */
+function sbFindWorkspaceAncestors(workspaces, path, selfId) {
+  const target = sbNormalizePathKey(path) + "/"
+  const self = String(selfId === undefined || selfId === null ? "" : selfId)
+  if (!target || !Array.isArray(workspaces)) return []
+  const out = []
+  for (const workspace of workspaces) {
+    if (!workspace) continue
+    const id = String(workspace.workspaceId === undefined ? "" : workspace.workspaceId)
+    if (!id || id === self) continue
+    const key = sbNormalizePathKey(workspace.path)
+    if (!key) continue
+    if (target.indexOf(key + "/") !== 0) continue
+    out.push({ workspaceId: id, path: key })
+  }
+  out.sort((left, right) => left.path.length - right.path.length)
+  return out.map((item) => item.workspaceId)
+}
+
 // ── DOM 层 ───────────────────────────────────────────────────────────
 
 const SIDEBAR_ROW_SEL = '[data-row-key^="workspace:"]'
@@ -257,6 +330,14 @@ const WORKSPACES_COLLAPSED_KEY = "dsh-science/sidebar/workspaces-collapsed"
 const PINNED_EXPANDED_KEY = "dsh-science/sidebar/pinned-expanded"
 const RECENTS_LIMIT = 20
 const PINNED_SESSION_WATERMARK = 5
+// 「找到项目」定位：高亮时长、等待 React 渲染会话行的上限、以及首屏/列表未就绪时的
+// 重试窗口（毫秒）。刷新页面后立刻点按钮时，会话行要等列表加载才出现，所以失败要重试。
+const SB_FIND_HIGHLIGHT_MS = 1900
+const SB_FIND_RENDER_WAIT_MS = 1200
+const SB_FIND_RETRY_WINDOW_MS = 2600
+const SB_FIND_HIGHLIGHT_CLS = "dshsci-find-hit"
+// 供 find-session.js 的会话头部按钮调用；applySidebar 安装，卸载时清空。
+let sbFindSessionApi = null
 
 const sbIcon = (name) => {
   const svg = (paths) => `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`
@@ -1517,6 +1598,354 @@ function applySidebar(ctx) {
   state.servicesReady = bindServices()
   scheduleSync()
 
+  // ── 找到项目：在侧栏定位当前会话（置顶 → 工作区 → 最近 轮转）──────────────
+  // 同一个会话最多出现在三处：置顶项目展开后的内联会话行、原生工作区分组里的会话行、
+  // 「最近」聚合列表。按钮每次点击定位下一处（自动展开对应 section / 工作区分组 /
+  // 收起为 rail 的侧栏），滚动到可见位置并播放高亮动画；连续点击即在三栏间轮转。
+  let findCursor = { sessionId: "", kind: "" }
+  let findHighlightTimer = 0
+  let findBusy = false
+
+  const findWait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+  const findCssEscape = (value) => {
+    const text = String(value === undefined || value === null ? "" : value)
+    if (typeof CSS !== "undefined" && CSS && typeof CSS.escape === "function") return CSS.escape(text)
+    return text.replace(/["\\\]]/g, "\\$&")
+  }
+
+  const findSessionWorkspace = (sessionId, data) => {
+    const list = data && Array.isArray(data.workspaces) ? data.workspaces : []
+    for (const ws of list) {
+      if (ws && Array.isArray(ws.sessionIds) && ws.sessionIds.indexOf(sessionId) >= 0) return ws
+    }
+    // 工作区快照的 sessionIds 可能滞后（刚建的会话）或会话已迁移目录：按 cwd 兜底。
+    const summary = data && data.sessionsById ? data.sessionsById[sessionId] : undefined
+    return summary ? sbFindWorkspaceByCwd(list, summary.cwd) : null
+  }
+
+  const findWorkspaceRowSelector = (workspaceId) => '[data-row-key="workspace:' + findCssEscape(String(workspaceId)) + '"]'
+
+  // 原生工作区树按路径前缀嵌套：祖先分组折叠时子工作区行根本不会渲染，定位前逐级展开。
+  const findExpandWorkspaceAncestors = async (data, workspace) => {
+    const ancestorIds = sbFindWorkspaceAncestors(data && data.workspaces, workspace && workspace.path, workspace && workspace.workspaceId)
+    for (const ancestorId of ancestorIds) {
+      const row = document.querySelector(findWorkspaceRowSelector(ancestorId))
+      if (row !== null && row.getAttribute("aria-expanded") !== "true") {
+        row.click()
+        await findWait(140)
+      }
+    }
+  }
+
+  // 最近的可滚动祖先：优先用侧栏中段（data-dshsci-scroll），侧栏 rail / 搜索视图下
+  // 原生列表自己滚动时也能找到正确的容器。
+  const findScrollParent = (row) => {
+    let node = row ? row.parentElement : null
+    for (let depth = 0; depth < 12 && node && node !== document.body; depth += 1, node = node.parentElement) {
+      let style = null
+      try { style = window.getComputedStyle(node) } catch { style = null }
+      if (!style) continue
+      const overflowY = style.overflowY
+      if (overflowY !== "auto" && overflowY !== "scroll" && overflowY !== "overlay") continue
+      if (node.scrollHeight <= node.clientHeight + 2) continue
+      return node
+    }
+    return null
+  }
+
+  const findScrollTo = (row) => {
+    if (!row) return
+    const scroller = findScrollParent(row)
+    if (scroller) {
+      const rowRect = row.getBoundingClientRect()
+      const boxRect = scroller.getBoundingClientRect()
+      const top = Math.max(0, Math.round(scroller.scrollTop + (rowRect.top - boxRect.top) - (scroller.clientHeight - rowRect.height) / 2))
+      try { scroller.scrollTo({ top, behavior: "smooth" }) } catch { scroller.scrollTop = top }
+      return
+    }
+    try { row.scrollIntoView({ block: "center", behavior: "smooth" }) } catch {
+      try { row.scrollIntoView() } catch { /* ignore */ }
+    }
+  }
+
+  const findFlash = (row) => {
+    clearTimeout(findHighlightTimer)
+    // 只保留最新一处的脉冲：上一次的类名在快速连点时也要立刻摘掉。
+    for (const previous of document.querySelectorAll("." + SB_FIND_HIGHLIGHT_CLS)) previous.classList.remove(SB_FIND_HIGHLIGHT_CLS)
+    row.classList.remove(SB_FIND_HIGHLIGHT_CLS)
+    // 强制一次回流，让同一行的连续定位也能重播脉冲动画。
+    void row.offsetWidth
+    row.classList.add(SB_FIND_HIGHLIGHT_CLS)
+    findHighlightTimer = setTimeout(() => {
+      findHighlightTimer = 0
+      if (row.isConnected) row.classList.remove(SB_FIND_HIGHLIGHT_CLS)
+    }, SB_FIND_HIGHLIGHT_MS)
+  }
+
+  // 侧栏收起成 rail（或列表被搜索视图替换）时先展开：原生折叠按钮是侧栏根元素里
+  // 第一个带 *_toggle 的按钮；找不到就放弃（由调用方提示）。
+  const findEnsureSidebarExpanded = async () => {
+    if (document.querySelector(SIDEBAR_ROW_SEL)) return true
+    let root = null
+    try {
+      root = Array.prototype.find.call(
+        document.querySelectorAll('[class*="_collapsed"]'),
+        (el) => typeof el.className === "string" && el.className.indexOf("_root") >= 0,
+      ) || null
+    } catch { root = null }
+    if (!root) return false
+    const toggle = root.querySelector('button[class*="_toggle"]') || root.querySelector("button")
+    if (!toggle) return false
+    toggle.click()
+    await findWait(360)
+    return Boolean(document.querySelector(SIDEBAR_ROW_SEL))
+  }
+
+  // 侧栏可能停在「搜索会话」结果视图（有 query 时列表被搜索结果替换，原生行全部卸载）：
+  // 先点清空按钮；没有清空按钮（搜索框已收起）时直接把搜索框的值清空并派发 input 事件
+  // （React onChange 会复位 query，列表随之恢复）。恢复不了返回 false。
+  const findClearSidebarSearch = async () => {
+    if (document.querySelector(SIDEBAR_ROW_SEL)) return false
+    const clear = document.querySelector('button[class*="_clearButton"]')
+    if (clear !== null) {
+      clear.click()
+    } else {
+      const input = document.querySelector('input[class*="_searchInput"]')
+      if (input === null) return false
+      try {
+        const proto = typeof HTMLInputElement !== "undefined" ? HTMLInputElement.prototype : null
+        const setter = proto ? Object.getOwnPropertyDescriptor(proto, "value")?.set : null
+        if (setter) setter.call(input, "")
+        else input.value = ""
+        input.dispatchEvent(new Event("input", { bubbles: true }))
+        input.dispatchEvent(new Event("change", { bubbles: true }))
+      } catch { return false }
+    }
+    await findWait(260)
+    return Boolean(document.querySelector(SIDEBAR_ROW_SEL))
+  }
+
+  // 置顶区出现位置：必要时展开置顶 section、展开该项目的会话列表、抬高可见水位。
+  const findPinnedOccurrence = (sessionId, data) => {
+    if (!state.pinnedEl || !state.pinnedEl.isConnected) return null
+    if (state.pinnedEl.classList.contains("is-hidden")) return null
+    const ws = findSessionWorkspace(sessionId, data)
+    if (!ws) return null
+    const workspaceId = String(ws.workspaceId)
+    if (!state.pins.some((pin) => pin.workspaceId === workspaceId)) return null
+    let changed = false
+    if (state.pinnedCollapsed) {
+      state.pinnedCollapsed = false
+      try { window.localStorage.setItem(PINNED_COLLAPSED_KEY, "0") } catch { /* ignore */ }
+      changed = true
+    }
+    if (!state.pinnedExpanded.has(workspaceId)) {
+      state.pinnedExpanded.add(workspaceId)
+      try { window.localStorage.setItem(PINNED_EXPANDED_KEY, JSON.stringify([...state.pinnedExpanded])) } catch { /* ignore */ }
+      changed = true
+    }
+    if (changed) { state.sig = ""; sync() }
+    // 默认只展示前 PINNED_SESSION_WATERMARK 条：目标会话在更后面时把水位抬到它之后。
+    const item = state.pinnedItems.find((entry) => entry.workspaceId === workspaceId)
+    if (!item) return null
+    const index = item.sessions.findIndex((entry) => entry.id === sessionId)
+    if (index < 0) return null
+    const watermark = state.pinnedWatermark.get(workspaceId) || PINNED_SESSION_WATERMARK
+    if (index >= watermark) {
+      const remaining = item.sessions.length - (index + 1)
+      state.pinnedWatermark.set(workspaceId, remaining <= PINNED_SESSION_WATERMARK ? Infinity : index + 1)
+      state.sig = ""
+      sync()
+    }
+    return state.pinnedEl.querySelector('.dshsci-pinned-session[data-dshsci-session="' + findCssEscape(sessionId) + '"]')
+  }
+
+  // 工作区出现位置：原生会话行（data-row-key="session:<id>"）。可能要先展开工作区
+  // section、展开侧栏、展开祖先分组与所属分组、点开分组水位——展开后由 React 异步渲染，轮询等待。
+  const findWorkspaceOccurrence = async (sessionId, data) => {
+    const selector = '[data-row-key="session:' + findCssEscape(sessionId) + '"]'
+    let row = document.querySelector(selector)
+    if (row) return row
+    if (state.workspacesCollapsed) {
+      state.workspacesCollapsed = false
+      try { window.localStorage.setItem(WORKSPACES_COLLAPSED_KEY, "0") } catch { /* ignore */ }
+      state.sig = ""
+      sync()
+      row = document.querySelector(selector)
+      if (row) return row
+    }
+    const expanded = await findEnsureSidebarExpanded()
+    row = document.querySelector(selector)
+    if (row) return row
+    if (!expanded && !document.querySelector(SIDEBAR_ROW_SEL)) return null
+    const ws = findSessionWorkspace(sessionId, data)
+    if (!ws) return null
+    await findExpandWorkspaceAncestors(data, ws)
+    const workspaceRow = document.querySelector(findWorkspaceRowSelector(ws.workspaceId))
+    if (workspaceRow !== null && workspaceRow.getAttribute("aria-expanded") !== "true") {
+      workspaceRow.click()
+      await findWait(140)
+    }
+    // 原生分组的「显示更多会话」水位行：目标不在前 N 条时先点开它。
+    if (document.querySelector(selector) === null) {
+      const overflow = document.querySelector('[data-row-key="overflow:' + findCssEscape(String(ws.workspaceId)) + '"]')
+      if (overflow !== null) {
+        overflow.click()
+        await findWait(140)
+      }
+    }
+    const deadline = Date.now() + SB_FIND_RENDER_WAIT_MS
+    while (Date.now() < deadline) {
+      row = document.querySelector(selector)
+      if (row) return row
+      await findWait(60)
+    }
+    return null
+  }
+
+  // 「最近」出现位置：注入的最近 section 行（默认收起的 section 先展开）。
+  const findRecentsOccurrence = (sessionId) => {
+    if (!state.recentsEl || !state.recentsEl.isConnected) return null
+    if (state.recentsEl.classList.contains("is-hidden")) return null
+    if (state.recentsCollapsed) {
+      state.recentsCollapsed = false
+      try { window.localStorage.setItem(RECENTS_COLLAPSED_KEY, "0") } catch { /* ignore */ }
+      state.sig = ""
+      sync()
+    }
+    return state.recentsEl.querySelector('.dshsci-recent-row[data-dshsci-session="' + findCssEscape(sessionId) + '"]')
+  }
+
+  // 兜底：会话行确实不在三栏（未分组 / 团队子会话 / 超出水位）时，定位「所属项目行」。
+  const findProjectOccurrence = async (sessionId) => {
+    if (!document.querySelector(SIDEBAR_ROW_SEL)) {
+      const expanded = await findEnsureSidebarExpanded()
+      if (!expanded) return null
+      sync()
+    }
+    const data = readData()
+    const ws = findSessionWorkspace(sessionId, data)
+    if (!ws) return null
+    if (state.workspacesCollapsed) {
+      state.workspacesCollapsed = false
+      try { window.localStorage.setItem(WORKSPACES_COLLAPSED_KEY, "0") } catch { /* ignore */ }
+      state.sig = ""
+      sync()
+    }
+    await findExpandWorkspaceAncestors(data, ws)
+    const row = document.querySelector(findWorkspaceRowSelector(ws.workspaceId))
+    if (row === null) return null
+    return { row, title: ws.title || "" }
+  }
+
+  const findOccurrence = async (kind, sessionId, data) => {
+    if (kind === "pinned") return findPinnedOccurrence(sessionId, data)
+    if (kind === "recents") return findRecentsOccurrence(sessionId)
+    return findWorkspaceOccurrence(sessionId, data)
+  }
+
+  // 失败时留一份诊断快照（不弹窗、不发网络请求），方便在 DevTools 里看为什么没找到。
+  const findRecordDebug = (sessionId, extra) => {
+    try {
+      const data = readData()
+      const ws = findSessionWorkspace(sessionId, data)
+      window.__dshsciFindDebug = {
+        at: new Date().toISOString(),
+        sessionId,
+        workspaceId: ws ? String(ws.workspaceId) : null,
+        attempts: extra && extra.attempts ? extra.attempts : 0,
+        sidebarRows: document.querySelectorAll(SIDEBAR_ROW_SEL).length,
+        sidebarRegion: Boolean(document.querySelector('[data-dshsci-scroll], [class*="_regionArea"]')),
+        pins: state.pins.length,
+        pinnedSection: state.pinnedEl ? state.pinnedEl.className : null,
+        recentsSection: state.recentsEl ? state.recentsEl.className : null,
+        sessionRow: Boolean(document.querySelector('[data-row-key="session:' + findCssEscape(sessionId) + '"]')),
+        recentRows: document.querySelectorAll('.dshsci-recent-row').length,
+        pinnedSessionRows: document.querySelectorAll('.dshsci-pinned-session').length,
+      }
+    } catch { /* 诊断失败不影响主流程 */ }
+  }
+
+  /** 单轮尝试：展开侧栏/注入区后按光标顺序试三个栏，命中则高亮并返回。 */
+  const findLocateOnce = async (id) => {
+    const data = readData()
+    // 侧栏收起成 rail / 停在搜索视图时注入区被隐藏（原生行也全部卸载）：先恢复列表
+    // （展开 rail，或清空搜索），再把注入区重新挂回去，否则首击会漏掉置顶/最近。
+    if (!document.querySelector(SIDEBAR_ROW_SEL)) {
+      const expanded = await findEnsureSidebarExpanded()
+      if (expanded) sync()
+      else if (await findClearSidebarSearch()) sync()
+    }
+    const available = ["workspace"]
+    if (state.pinnedEl && state.pinnedEl.isConnected && !state.pinnedEl.classList.contains("is-hidden")) available.unshift("pinned")
+    if (state.recentsEl && state.recentsEl.isConnected && !state.recentsEl.classList.contains("is-hidden")) available.push("recents")
+    const lastKind = findCursor.sessionId === id ? findCursor.kind : ""
+    const start = lastKind ? SB_FIND_SECTIONS.indexOf(lastKind) + 1 : 0
+    for (let step = 0; step < SB_FIND_SECTIONS.length; step += 1) {
+      const kind = SB_FIND_SECTIONS[(start + step) % SB_FIND_SECTIONS.length]
+      if (available.indexOf(kind) < 0) continue
+      let row = await findOccurrence(kind, id, data)
+      if (!row) continue
+      // React 可能在展开后重建行：等两帧再取一次，避免高亮/滚动落在已卸载的节点上。
+      await new Promise((resolve) => {
+        if (typeof window.requestAnimationFrame === "function") window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))
+        else setTimeout(resolve, 32)
+      })
+      row = await findOccurrence(kind, id, data)
+      if (!row) continue
+      findCursor = { sessionId: id, kind }
+      findFlash(row)
+      findScrollTo(row)
+      return { ok: true, kind, label: SB_FIND_LABELS[kind] || kind }
+    }
+    return { ok: false }
+  }
+
+  /**
+   * 定位当前会话在侧栏的下一处出现位置：从上次定位的栏之后开始，按
+   * 置顶 → 工作区 → 最近 轮转，跳过不存在/不可达的栏；命中后滚动 + 高亮。
+   * 页面刚刷新、列表还在加载时第一轮可能什么都找不到 —— 重试窗口内会自动重试；
+   * 仍然找不到会话行时退回定位「所属项目行」（未分组 / 团队子会话 / 超出水位）。
+   * @returns {Promise<{ok: boolean, kind?: string, label?: string, error?: string}>}
+   */
+  const locateSessionInSidebar = async (sessionId) => {
+    const id = String(sessionId === undefined || sessionId === null ? "" : sessionId)
+    if (!id) return { ok: false, error: "没有可定位的会话" }
+    if (findBusy) return { ok: false, error: "正在定位…" }
+    findBusy = true
+    try {
+      const deadline = Date.now() + SB_FIND_RETRY_WINDOW_MS
+      let result = await findLocateOnce(id)
+      let attempts = 1
+      while (!result.ok && Date.now() < deadline) {
+        try { sync() } catch { /* ignore */ }
+        await findWait(180 + Math.min(200, attempts * 40))
+        attempts += 1
+        result = await findLocateOnce(id)
+      }
+      if (result.ok) return result
+      const project = await findProjectOccurrence(id)
+      if (project) {
+        findCursor = { sessionId: id, kind: "" }
+        await new Promise((resolve) => {
+          if (typeof window.requestAnimationFrame === "function") window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))
+          else setTimeout(resolve, 32)
+        })
+        findFlash(project.row)
+        findScrollTo(project.row)
+        return { ok: true, kind: "project", label: "项目「" + (project.title || "当前工作区") + "」" }
+      }
+      findCursor = { sessionId: id, kind: "" }
+      findRecordDebug(id, { attempts })
+      return { ok: false, error: "未在左侧栏找到当前会话（已尝试展开侧栏 / 置顶 / 工作区 / 最近）" }
+    } finally {
+      findBusy = false
+    }
+  }
+
+  sbFindSessionApi = { locateNext: locateSessionInSidebar, notify: showToast }
+
   const cleanup = () => {
     if (state.disposed) return
     state.disposed = true
@@ -1532,6 +1961,9 @@ function applySidebar(ctx) {
     while (state.intervals.length) clearInterval(state.intervals.pop())
     while (state.unsubs.length) { try { state.unsubs.pop()() } catch { /* ignore */ } }
     clearTimeout(state.syncTimer)
+    clearTimeout(findHighlightTimer)
+    findHighlightTimer = 0
+    sbFindSessionApi = null
     stopNativeCardWatch()
     clearPendingNativeMenu()
     clearTimeout(state.hoverTimer)
@@ -1562,6 +1994,216 @@ const sbTest = {
   sbClampMenuPosition,
   sbSessionStats,
   sbNormalizePins,
+  sbFindNextSection,
+  sbFindSections: SB_FIND_SECTIONS,
+  sbNormalizePathKey,
+  sbFindWorkspaceByCwd,
+  sbFindWorkspaceAncestors,
+}
+// dsh-science「找到项目」—— 左侧栏「更多」下方的一行动作（DOM 注入）
+//
+// 场景：左侧栏很长时，当前会话可能被滚到视野之外；用户想「找回」它。
+// 点击按钮后由 sidebar.js 的 sbFindSessionApi 在侧栏定位当前会话的出现位置：
+//
+//   置顶（项目已置顶且会话可见时）→ 工作区 → 最近
+//
+// 每次点击前进一栏（自动展开置顶 section / 祖先与所属工作区分组 / 收起为 rail 的侧栏 /
+// 清掉搜索 query），把目标行滚到侧栏中段中央并播放高亮脉冲；连续点击即在三栏之间轮转。
+//
+// 位置：DSH 侧栏的 panelList（插件 / 自动化任务 / 更多）不是 slot，且「更多」之后没有可
+// 注册的挂载点，所以用 DOM 注入把这一行**追加到 panelList 末尾**（即「更多」正下方、工作区
+// 列表上方），并复用该区域原生的行高/内边距/rail 收起样式。定位逻辑与高亮样式在 sidebar.js。
+
+const FIND_NAV_CSS = `
+.dshsci-find-nav{box-sizing:border-box;display:flex;align-items:center;gap:8px;min-height:36px;margin:0 2px;padding:7px 8px;border:0;border-radius:var(--dsw-radius-md,8px);background:0 0;color:var(--dsw-alias-label-primary);font:inherit;line-height:22px;text-align:left;cursor:pointer;-webkit-appearance:none;appearance:none}
+.dshsci-find-nav:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.dshsci-find-nav:active{color:var(--dsw-alias-label-primary)}
+.dshsci-find-nav:focus-visible{outline:none;box-shadow:inset 0 0 0 1px var(--dsw-alias-border-l3,var(--dsw-alias-border-l2))}
+.dshsci-find-nav[aria-busy="true"]{opacity:.55;pointer-events:none}
+.dshsci-find-nav-glyph{display:inline-flex;flex:none;align-items:center;justify-content:center;width:16px;height:16px;color:var(--dsw-alias-label-secondary)}
+.dshsci-find-nav-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dshsci-find-nav-spinner{display:none;flex:none;width:12px;height:12px;border-radius:50%;border:1.5px solid var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));border-top-color:var(--dsw-alias-label-secondary);animation:dshsci-find-spin .8s linear infinite}
+.dshsci-find-nav[aria-busy="true"] .dshsci-find-nav-spinner{display:inline-block}
+@keyframes dshsci-find-spin{to{transform:rotate(360deg)}}
+/* 侧栏收起成 rail（根元素带 *_collapsed）时，与原生面板行一致：只留 36px 图标按钮。 */
+[class*="_collapsed"] .dshsci-find-nav{width:36px;height:36px;min-height:36px;justify-content:center;margin:0;padding:0}
+[class*="_collapsed"] .dshsci-find-nav-title,[class*="_collapsed"] .dshsci-find-nav-spinner{display:none!important}
+@media (prefers-reduced-motion:reduce){.dshsci-find-nav-spinner{animation:none}}
+`
+
+// panelList 不是 slot：定位「插件/自动化任务/更多」所在的容器，把行追加到其末尾。
+const FIND_NAV_LIST_SEL = '[class*="_panelList"]'
+const FIND_NAV_CLASS = "dshsci-find-nav"
+const FIND_NAV_LABEL = "找到项目"
+const FIND_NAV_HINT = "在左侧栏定位当前会话：置顶 → 工作区 → 最近（连续点击轮转）"
+
+// 注入后的行与状态：模块级持有，插件卸载时移除（client-modules 也会随 effect 清理）。
+let findNavEl = null
+let findNavCtx = null
+let findNavBusy = false
+let findNavObserver = null
+let findNavTimer = 0
+
+function findNavInjectCss() {
+  if (typeof document === "undefined") return
+  const tagId = "dsh-science/find-session.css"
+  if (document.querySelector('style[data-plugin-css="' + tagId + '"]') !== null) return
+  const tag = document.createElement("style")
+  tag.dataset.plugin = "dsh-science"
+  tag.dataset.pluginCss = tagId
+  tag.textContent = FIND_NAV_CSS
+  document.head.appendChild(tag)
+}
+
+/** 从候选 id 里按优先级挑第一个非空值（纯函数，供单测）：主对话 reference → 对话 DOM → 侧栏选中行。 */
+function fsPickSessionId(sources) {
+  const list = [sources && sources.mainReference, sources && sources.conversation, sources && sources.selectedRow]
+  for (const id of list) {
+    if (id !== undefined && id !== null && String(id) !== "") return String(id)
+  }
+  return ""
+}
+
+/** 读当前主对话的 sessionId：优先 uiWorkspace.mainReference，其次对话 DOM，最后侧栏选中行。 */
+function findNavReadSessionId(ctx) {
+  const sources = { mainReference: "", conversation: "", selectedRow: "" }
+  try {
+    const ui = typeof ctx.get === "function" ? ctx.get("uiWorkspace") : undefined
+    const reference = ui && ui.mainReference
+    if (reference && reference.sessionId) sources.mainReference = String(reference.sessionId)
+  } catch { /* ignore */ }
+  try {
+    const el = document.querySelector('[data-conversation-region="chat"][data-conversation-session]')
+      || document.querySelector("[data-conversation-session]")
+    if (el !== null) sources.conversation = String(el.getAttribute("data-conversation-session") || "")
+  } catch { /* ignore */ }
+  try {
+    const row = document.querySelector('[data-row-key^="session:"][aria-selected="true"]')
+    if (row !== null) sources.selectedRow = String(row.getAttribute("data-row-key") || "").slice("session:".length)
+  } catch { /* ignore */ }
+  return fsPickSessionId(sources)
+}
+
+/** 团队子会话在侧栏里没有自己的行：解析父会话 id，让它按父会话定位。 */
+function findNavParentSessionId(ctx, sessionId) {
+  try {
+    const sessions = typeof ctx.get === "function" ? ctx.get("sessions") : undefined
+    if (!sessions || typeof sessions.binding !== "function") return ""
+    const binding = sessions.binding(sessionId)
+    const snapshot = binding && binding.session && typeof binding.session.getSnapshot === "function" ? binding.session.getSnapshot() : undefined
+    const address = snapshot && snapshot.subagent && snapshot.subagent.address
+    const parent = address && address.parentSessionId
+    return parent ? String(parent) : ""
+  } catch {
+    return ""
+  }
+}
+
+const findNavIcon = () => '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><circle cx="8" cy="8" r="4.6"/><path d="M8 1.4V3.3M8 12.7v1.9M1.4 8h1.9M12.7 8h1.9"/></svg>'
+
+function findNavBuild() {
+  const button = document.createElement("button")
+  button.type = "button"
+  button.className = FIND_NAV_CLASS
+  button.setAttribute("data-dshsci-act", "find-session")
+  button.setAttribute("aria-label", FIND_NAV_LABEL)
+  button.setAttribute("title", FIND_NAV_HINT)
+  button.innerHTML = '<span class="dshsci-find-nav-glyph">' + findNavIcon() + "</span>"
+    + '<span class="dshsci-find-nav-title">' + FIND_NAV_LABEL + "</span>"
+    + '<span class="dshsci-find-nav-spinner" aria-hidden="true"></span>'
+  button.addEventListener("click", (event) => {
+    event.preventDefault()
+    event.stopPropagation()
+    void findNavRun()
+  })
+  return button
+}
+
+const findNavSetBusy = (busy) => {
+  if (!findNavEl) return
+  if (busy) findNavEl.setAttribute("aria-busy", "true")
+  else findNavEl.removeAttribute("aria-busy")
+}
+
+async function findNavRun() {
+  if (findNavBusy || !findNavCtx) return
+  const api = sbFindSessionApi
+  if (!api || typeof api.locateNext !== "function") return
+  const currentSessionId = findNavReadSessionId(findNavCtx)
+  if (!currentSessionId) {
+    api.notify("当前没有打开的会话，无法定位", true)
+    return
+  }
+  const parentSessionId = findNavParentSessionId(findNavCtx, currentSessionId)
+  const targetSessionId = parentSessionId || currentSessionId
+  findNavBusy = true
+  findNavSetBusy(true)
+  try {
+    const result = await api.locateNext(targetSessionId)
+    if (result && result.ok) {
+      const message = result.kind === "project"
+        ? "已定位到" + result.label
+        : "已定位到「" + result.label + "」"
+      api.notify(parentSessionId ? message + "（团队子会话按父会话定位）" : message)
+    } else {
+      api.notify((result && result.error) || "未在左侧栏找到当前会话", true)
+    }
+  } catch (error) {
+    api.notify("定位失败：" + String(error && error.message ? error.message : error), true)
+  } finally {
+    findNavBusy = false
+    findNavSetBusy(false)
+  }
+}
+
+/** 把按钮挂到 panelList 末尾（「更多」正下方）。找不到容器（侧栏未渲染）时返回 false。 */
+function findNavMount() {
+  if (typeof document === "undefined") return false
+  const list = document.querySelector(FIND_NAV_LIST_SEL)
+  if (list === null) return false
+  if (findNavEl === null) findNavEl = findNavBuild()
+  if (findNavEl.parentElement !== list || list.lastElementChild !== findNavEl) list.appendChild(findNavEl)
+  return true
+}
+
+/**
+ * 侧栏「更多」下方的一行动作：注入样式、挂载按钮，并在 React 重渲染掉注入节点后
+ * 自动补回（MutationObserver + 1s 轮询兜底）。
+ */
+function applyFindSession(ctx) {
+  if (!ctx) return
+  if (typeof document === "undefined") return
+  findNavCtx = ctx
+  findNavInjectCss()
+  findNavMount()
+
+  try {
+    findNavObserver = new MutationObserver(() => { findNavMount() })
+    findNavObserver.observe(document.body, { childList: true, subtree: true })
+  } catch { findNavObserver = null }
+  findNavTimer = setInterval(() => { findNavMount() }, 1000)
+
+  const cleanup = () => {
+    if (findNavObserver) { findNavObserver.disconnect(); findNavObserver = null }
+    if (findNavTimer) { clearInterval(findNavTimer); findNavTimer = 0 }
+    if (findNavEl) { findNavEl.remove(); findNavEl = null }
+    findNavCtx = null
+    const tag = document.querySelector('style[data-plugin-css="dsh-science/find-session.css"]')
+    if (tag) tag.remove()
+  }
+  try {
+    if (typeof ctx.effect === "function") ctx.effect(() => cleanup)
+    else if (typeof ctx.on === "function") ctx.on("dispose", cleanup)
+  } catch { /* ignore */ }
+}
+
+// 供 test/sidebar-client.test.mjs 断言按钮位置 / 当前会话解析的纯数据。
+const findSessionTest = {
+  panelListSelector: FIND_NAV_LIST_SEL,
+  navClass: FIND_NAV_CLASS,
+  label: FIND_NAV_LABEL,
+  hook: "find-session",
+  pickSessionId: fsPickSessionId,
 }
 // dsh-science 科研工作台 Web 面板 —— Client 源码（打包进 remote-hosts-ui 同一 client bundle）
 //
@@ -5145,6 +5787,9 @@ function apply(ctx) {
   // 侧栏增强（Codex 式置顶项目 / 右键菜单 / 悬停信息）走 DOM 层，不依赖 slots：
   // DSH 的 `sidebar.workspaces` 是 single slot，原生浏览区已占用，插件无法再注册。
   applySidebar(ctx)
+  // 「找到项目」：侧栏「更多」下方注入一行动作，定位当前会话在左栏的下一处出现位置并高亮。
+  // DOM 注入在 find-session.js，定位/展开/高亮逻辑在 sidebar.js（sbFindSessionApi）。
+  applyFindSession(ctx)
   const slots = ctx.get("slots")
   if (slots === undefined) return
   // 注入样式（data-plugin 标签会被 client-modules 认领，随插件清理）
@@ -5175,6 +5820,8 @@ const plugin = { name: "remote-hosts-ui", inject: ["slots"], apply }
 plugin._sidebarTest = sbTest
 // 「题外话」的纯函数/契约（无 DOM），供 test/aside.test.mjs 复用
 plugin._asideTest = asTest
+// 「找到项目」头部按钮的槽位契约（无 DOM），供 test/sidebar-client.test.mjs 复用
+plugin._findSessionTest = findSessionTest
 		//#endregion
 		module.exports = plugin;
 		return module.exports;

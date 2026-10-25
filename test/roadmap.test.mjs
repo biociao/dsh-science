@@ -535,6 +535,8 @@ console.log("\n== 12. client bundle：加载 / 插件契约 / slot 注册 / 方�
           views.push(row);
           return () => { const i = views.indexOf(row); if (i >= 0) views.splice(i, 1); };
         }
+        // 其他 list/single slot（例如同一 bundle 注册的会话头部动作「找到项目」）不算设置页。
+        if (meta.name !== "settings.section") return () => {};
         sections.push(row);
         return () => {};
       },

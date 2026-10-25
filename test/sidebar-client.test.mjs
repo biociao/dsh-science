@@ -128,6 +128,61 @@ const pins = t.sbNormalizePins([
 ok("sbNormalizePins 去重 / 去坏条目", pins.length === 2 && pins[0].workspaceId === "w1" && pins[1].workspaceId === "w2", JSON.stringify(pins));
 ok("sbNormalizePins 缺字段补空串", pins[1].path === "" && pins[1].title === "" && pins[1].pinnedAt === "");
 
+// ── 3b. 「找到项目」：轮转顺序 + 侧栏行动作 ─────────────────────────
+console.log("\n== 3b. 「找到项目」==");
+ok("导出 sbFindNextSection", typeof t.sbFindNextSection === "function");
+ok("轮转顺序为 pinned → workspace → recents", Array.isArray(t.sbFindSections) && t.sbFindSections.join(",") === "pinned,workspace,recents");
+ok("首击（无上次）落到置顶", t.sbFindNextSection("", ["pinned", "workspace", "recents"]) === "pinned");
+ok("置顶之后 → 工作区", t.sbFindNextSection("pinned", ["pinned", "workspace", "recents"]) === "workspace");
+ok("工作区之后 → 最近", t.sbFindNextSection("workspace", ["pinned", "workspace", "recents"]) === "recents");
+ok("最近之后回到置顶（循环）", t.sbFindNextSection("recents", ["pinned", "workspace", "recents"]) === "pinned");
+ok("跳过不存在的栏（无置顶 → 工作区）", t.sbFindNextSection("", ["workspace", "recents"]) === "workspace");
+ok("跳过不存在的栏（无置顶/工作区 → 最近）", t.sbFindNextSection("", ["recents"]) === "recents");
+ok("无可用栏返回 null", t.sbFindNextSection("", []) === null && t.sbFindNextSection("pinned", []) === null);
+ok("未知 lastKind 从置顶重新开始", t.sbFindNextSection("bogus", ["workspace", "recents"]) === "workspace");
+
+// 工作区反查/嵌套（cwd 兜底与祖先展开的纯函数）
+ok("sbNormalizePathKey 去尾斜杠 + 统一分隔符", t.sbNormalizePathKey("/a/b/") === "/a/b" && t.sbNormalizePathKey("C:\\x\\y") === "C:/x/y");
+ok("sbNormalizePathKey 空值安全", t.sbNormalizePathKey(null) === "" && t.sbNormalizePathKey(undefined) === "" && t.sbNormalizePathKey("/") === "/");
+const wsList = [
+  { workspaceId: "w1", path: "/repo/a" },
+  { workspaceId: "w2", path: "/repo/a/b/" },
+  { workspaceId: "w3", path: "/elsewhere/c" },
+];
+ok("sbFindWorkspaceByCwd 命中（忽略末尾斜杠）", t.sbFindWorkspaceByCwd(wsList, "/repo/a/b")?.workspaceId === "w2");
+ok("sbFindWorkspaceByCwd 未命中 → null", t.sbFindWorkspaceByCwd(wsList, "/repo/a/b/c") === null && t.sbFindWorkspaceByCwd(wsList, "") === null && t.sbFindWorkspaceByCwd(undefined, "/x") === null);
+const ancestorIds = t.sbFindWorkspaceAncestors(wsList, "/repo/a/b/c", "w2");
+ok("sbFindWorkspaceAncestors 只列路径祖先（按长度升序、排除自身）", JSON.stringify(ancestorIds) === JSON.stringify(["w1"]), JSON.stringify(ancestorIds));
+ok("sbFindWorkspaceAncestors 祖先按前缀判定（/repo/a 是 /repo/a/b 的父目录）", JSON.stringify(t.sbFindWorkspaceAncestors(wsList, "/repo/a/b", "w2")) === JSON.stringify(["w1"]));
+ok("sbFindWorkspaceAncestors 根级工作区无祖先", t.sbFindWorkspaceAncestors(wsList, "/elsewhere/c", "w3").length === 0);
+ok("sbFindWorkspaceAncestors 无前缀关系 → 空", t.sbFindWorkspaceAncestors(wsList, "/other/x", "w9").length === 0);
+
+const findMeta = plugin._findSessionTest;
+ok("导出侧栏行动作契约（panelList / class / 文案）",
+  findMeta?.panelListSelector === '[class*="_panelList"]' && findMeta?.navClass === "dshsci-find-nav" && findMeta?.label === "找到项目" && findMeta?.hook === "find-session",
+  JSON.stringify(findMeta));
+ok("不再注册会话头部动作（按钮已移到侧栏）", findMeta?.slotName === undefined && findMeta?.slotId === undefined && findMeta?.slotOrder === undefined);
+
+const pick = findMeta?.pickSessionId;
+ok("当前会话解析：mainReference 优先", typeof pick === "function" && pick({ mainReference: "s-main", conversation: "s-dom", selectedRow: "s-row" }) === "s-main");
+ok("当前会话解析：无 reference 时用对话 DOM", pick({ mainReference: "", conversation: "s-dom", selectedRow: "s-row" }) === "s-dom");
+ok("当前会话解析：DOM 也没有时用侧栏选中行", pick({ selectedRow: "s-row" }) === "s-row");
+ok("当前会话解析：都没有 → 空串", pick({}) === "" && pick(undefined) === "");
+
+const slotRegistrations = [];
+const slotsStub = {
+  inject: (name, factory) => { slotRegistrations.push({ injected: name }); const dispose = factory(); return typeof dispose === "function" ? dispose : () => {}; },
+  register: (options) => { slotRegistrations.push({ registered: options }); return () => {}; },
+};
+let registerError = null;
+try {
+  plugin.apply({ get: (name) => (name === "slots" ? slotsStub : undefined), effect: undefined, on: () => {} });
+} catch (error) {
+  registerError = error;
+}
+ok("apply 在无 DOM 时静默跳过侧栏行动作注入", registerError === null, registerError ? String(registerError) : "");
+ok("apply 未注册会话头部动作", !slotRegistrations.some((item) => item.registered?.id === "find-session" || item.injected === "conversation.session.header.actions"));
+
 // ── 4. 静态护栏 ───────────────────────────────────────────────────────
 console.log("\n== 4. 静态护栏 ==");
 ok("bundle 含侧栏注入锚点", bundle.includes("data-dshsci-section") && bundle.includes("dshsci-pinned-row"));
@@ -141,6 +196,12 @@ ok("bundle 含三段式 section（置顶与最近）", bundle.includes("dshsci-s
 ok("中段滚动容器 overflow 强制 auto（!important）", bundle.includes('overflow-y:auto!important') && bundle.includes('data-dshsci-scroll="1"'));
 ok("最近会话经 uiWorkspace.openSession 打开", bundle.includes("uiWorkspace") && bundle.includes("openSession"));
 ok("编辑项目对话框与目录选择存在", bundle.includes("openEditDialog") && bundle.includes("dshsci-edit-path") && bundle.includes("pickDirectory"));
+// 「找到项目」：侧栏「更多」下方的一行动作 + 侧栏定位/高亮（置顶 → 工作区 → 最近 轮转）。
+ok("bundle 含「找到项目」侧栏行动作", bundle.includes("找到项目") && bundle.includes("dshsci-find-nav") && bundle.includes('data-dshsci-act", "find-session"'));
+ok("bundle 挂到原生 panelList 末尾（「更多」下方）", bundle.includes('class*="_panelList"') && bundle.includes("lastElementChild !== findNavEl"));
+ok("bundle 不再注册会话头部动作", !bundle.includes('conversation.session.header.actions'));
+ok("bundle 含侧栏定位高亮样式与三栏锚点", bundle.includes("dshsci-find-hit") && bundle.includes("dshsci-pinned-session") && bundle.includes('data-row-key="session:') && bundle.includes("dshsci-recent-row"));
+ok("bundle 暴露 sbFindSessionApi 给头部按钮", bundle.includes("sbFindSessionApi") && bundle.includes("locateNext"));
 // 回归护栏：启动时的 pins 读取若慢返回，不能覆盖用户刚完成的 pin/unpin（否则表现为点一次不生效、再点一次才生效）。
 ok("置顶写入防过期快照覆盖", bundle.includes("pinsRevision") && bundle.includes("mutatePins") && bundle.includes("fetchPins"));
 const pkgJson = JSON.parse(readFileSync(path.join(pkg, "package.json"), "utf8"));

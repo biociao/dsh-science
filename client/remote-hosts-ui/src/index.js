@@ -230,6 +230,9 @@ function apply(ctx) {
   // 侧栏增强（Codex 式置顶项目 / 右键菜单 / 悬停信息）走 DOM 层，不依赖 slots：
   // DSH 的 `sidebar.workspaces` 是 single slot，原生浏览区已占用，插件无法再注册。
   applySidebar(ctx)
+  // 「找到项目」：侧栏「更多」下方注入一行动作，定位当前会话在左栏的下一处出现位置并高亮。
+  // DOM 注入在 find-session.js，定位/展开/高亮逻辑在 sidebar.js（sbFindSessionApi）。
+  applyFindSession(ctx)
   const slots = ctx.get("slots")
   if (slots === undefined) return
   // 注入样式（data-plugin 标签会被 client-modules 认领，随插件清理）
@@ -260,3 +263,5 @@ const plugin = { name: "remote-hosts-ui", inject: ["slots"], apply }
 plugin._sidebarTest = sbTest
 // 「题外话」的纯函数/契约（无 DOM），供 test/aside.test.mjs 复用
 plugin._asideTest = asTest
+// 「找到项目」头部按钮的槽位契约（无 DOM），供 test/sidebar-client.test.mjs 复用
+plugin._findSessionTest = findSessionTest
