@@ -472,7 +472,7 @@ const { childId } = await ctx.subagents.startActivation({
 
 ### 7.2 已验证（headless）
 
-- `npm test`：**全绿（EXIT 0）**；其中 `node test/aside.test.mjs` 53 项通过（create/poll/list/ask/update/delete/clear、锚点回填、上限、损坏备份、405/403/404、dispose 中止、bundle 与 seat 注册）。
+- `npm test`：**全绿（EXIT 0）**；其中 `node test/aside.test.mjs` 60 项通过（create/poll/list/ask/update/delete/clear、锚点回填、上限、损坏备份、405/403/404、dispose 中止、bundle 与 seat 注册）。
 - `node scripts/smoke-test.mjs`：239 项通过（含既有引擎/侧栏/路线图回归）。
 - `node scripts/build-client-bundle.mjs --check`、`node scripts/build-preset-bundles.mjs --check`：bundle 与源码哈希一致。
 - `node test/sidebar-client.test.mjs`、`node test/sidebar-ui.test.mjs`：既有客户端/侧栏回归通过。
@@ -535,6 +535,26 @@ v1 首个版本有两个原因，均已修复：
 - 人工 GUI 验收（§7.4）；
 - 视需要把轮询换成 SSE（先验证桌面端 `forwardWebRequest` 是否逐块转发）；
 - 若要「基于完整对话」再增加"带上下文"开关（内部切方案 B 的 fork 子代理，UI 不变）。
+
+---
+
+## 8. v2 演进：对照 Codex Side chat（P0 已落地）
+
+| 能力 | Codex Side chat | 我们 v2 |
+|---|---|---|
+| 载体 | 右侧独立面板 + 独立 composer | **右侧栏「题外话」tab + composer**（P0） |
+| 入口 | 会话菜单 New side chat、⌘⇧S | 会话行菜单「题外话 / 旁支」、⌘⇧S、便签「在旁支打开」（P0） |
+| 粒度 | 会话级子线程 | 会话级线程，保留 turn 锚点/便签（P0） |
+| 生命周期 | 临时，关闭即丢 | **默认 ephemeral（宿主内存，退出即弃）；「保留」写 sidecar**（P0） |
+| 上下文 | 子线程 | 选区+邻段；L2/L3 与折叠摘要待做（P1） |
+| 模型/effort | composer 可选 | 默认 config/全局；per-thread 选择待做（P1） |
+| 流式 | 是 | 轮询 450ms；SSE + 停止待做（P1） |
+| 多旁支 | 新开/切换 | tab 内线程 chips 切换（P0）；多 tab/未读状态待做（P1） |
+| 管理/找回 | 关闭不可找回（社区 issue） | 左栏树 + 「保留」避免静默丢失（P0） |
+
+**P0 已实现**：`engines/aside.mjs` 增加 `ephemeral/kept` 生命周期与 `keep` 端点、summary 合并内存线程；客户端新增 `aside-panel.js`（右栏 tab body、会话菜单项、⌘⇧S、线程切换/临时-保留标签），便签增加「在旁支打开」。
+
+**P1/P2 待做**：上下文档位（最近 N 轮/折叠摘要）、模型/effort chip、SSE 流式与停止、composer parity（引用/文件）、升级为分支/插入主会话、SSE 桌面端验证。
 
 ---
 

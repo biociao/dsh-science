@@ -255,6 +255,7 @@ function apply(ctx) {
   // 「题外话」：Turn 便签 + 选区浮标 + 输入框入口（aside.js），左栏 session 下折叠树（aside-tree.js）
   applyAside(ctx)
   applyAsideTree(ctx)
+  applyAsidePanel(ctx)
 }
 
 // 构建脚本会把 `module.exports = plugin` 追加到包装末尾（factory 内导出）。

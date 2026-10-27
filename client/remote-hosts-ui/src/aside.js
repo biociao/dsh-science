@@ -88,6 +88,7 @@ function asNormalizeThread(raw) {
   const rounds = (Array.isArray(raw.rounds) ? raw.rounds : []).filter((r) => r && typeof r === "object");
   return {
     id: String(raw.id || ""),
+    lifecycle: raw.lifecycle === "ephemeral" ? "ephemeral" : "kept",
     anchor: {
       turn: String(anchor.turn === undefined || anchor.turn === null ? "0" : anchor.turn),
       ...(Number.isSafeInteger(anchor.seq) ? { seq: anchor.seq } : {}),
@@ -305,8 +306,8 @@ function asStoreFor(sessionId) {
     });
     store.set({ threads: store.threads.slice() });
   };
-  store.create = async ({ anchor, quote, question }) => {
-    const value = await asApi("create", { sessionId: key, anchor, quote, question });
+  store.create = async ({ anchor, quote, question, keep }) => {
+    const value = await asApi("create", { sessionId: key, anchor, quote, question, keep: keep === true });
     store.upsertThread(value.thread);
     store.set({ focusedThreadId: value.thread.id });
     asPollRound(store, value.roundId, value.thread.id);
@@ -334,6 +335,12 @@ function asStoreFor(sessionId) {
     thread.anchor.seq = seq;
     store.set({ threads: store.threads.slice() });
     asApi("update", { sessionId: key, threadId, anchorSeq: seq }).catch(() => {});
+  };
+  store.keepThread = async (threadId) => {
+    const value = await asApi("keep", { sessionId: key, threadId });
+    store.upsertThread(value.thread);
+    asRefreshSummary();
+    return value.thread;
   };
   store.setFocus = (threadId) => store.set({ focusedThreadId: threadId });
   store.isOpen = (threadId) => asLoadOpen(threadId);
@@ -553,6 +560,29 @@ const ASIDE_CSS = `
 .dsa-thread-item:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-primary,#1f2328)}
 .dsa-thread-turn{flex:none;font-size:10px;line-height:16px;color:var(--dsw-alias-label-tertiary,#8a9099);background:var(--dsw-alias-bg-layer-3,rgba(0,0,0,.04));border-radius:99px;padding:0 5px}
 .dsa-thread-q{min-width:0;overflow:hidden;text-overflow:ellipsis}
+
+.dsa-panel{display:flex;flex-direction:column;height:100%;min-height:0;font-size:13px;color:var(--dsw-alias-label-primary,#1f2328)}
+.dsa-panel-head{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:.5px solid var(--dsw-alias-border-l2,#e6e6e1);flex:none}
+.dsa-panel-title{font-weight:600}
+.dsa-panel-count{font-size:11px;color:var(--dsw-alias-label-tertiary,#8a9099)}
+.dsa-panel-spacer{flex:1}
+.dsa-panel-tabs{display:flex;gap:4px;padding:6px 10px;overflow:auto;flex:none;border-bottom:.5px solid var(--dsw-alias-border-l2,#e6e6e1)}
+.dsa-panel-tab{display:inline-flex;align-items:center;gap:4px;max-width:170px;padding:2px 8px;border:1px solid var(--dsw-alias-border-l2,#e6e6e1);border-radius:12px;background:0 0;color:var(--dsw-alias-label-secondary,#5b616b);font:inherit;font-size:12px;cursor:pointer;flex:none}
+.dsa-panel-tab.is-active{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-primary,#1f2328)}
+.dsa-panel-tab-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsa-panel-life{font-size:10px;color:var(--dsw-alias-label-tertiary,#8a9099)}
+.dsa-panel-life.is-kept{color:var(--dsw-alias-state-success-primary,#2e7d32)}
+.dsa-panel-msgs{flex:1;min-height:0;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:10px}
+.dsa-panel-empty{color:var(--dsw-alias-label-tertiary,#8a9099);font-size:12px;line-height:20px;padding:8px 4px}
+.dsa-panel-round{display:flex;flex-direction:column;gap:4px}
+.dsa-panel-q{font-weight:600;font-size:12px;line-height:18px}
+.dsa-panel-a{white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:20px}
+.dsa-panel-a.is-muted{color:var(--dsw-alias-label-tertiary,#8a9099)}
+.dsa-panel-composer{flex:none;padding:8px 10px;border-top:.5px solid var(--dsw-alias-border-l2,#e6e6e1);display:flex;flex-direction:column;gap:6px}
+.dsa-panel-actions{display:flex;align-items:center;gap:6px}
+.dsa-panel-hint{font-size:10px;color:var(--dsw-alias-label-tertiary,#8a9099)}
+.dsa-menu-item{display:flex;align-items:center;gap:8px;width:100%;height:30px;padding:0 8px;border:0;border-radius:8px;background:0 0;color:inherit;font:inherit;font-size:13px;text-align:left;cursor:pointer}
+.dsa-menu-item:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06))}
 `;
 
 function asInjectCss() {
@@ -711,6 +741,7 @@ function AsideNote({ thread, store, sessionId, actions }) {
               h("button", { className: "dsa-btn", disabled: busy || thinking || !draft.trim(), onClick: submit }, thinking ? "回答中…" : busy ? "发送中…" : "追问"),
               h("span", { className: "dsa-spacer" }),
               h("button", { className: "dsa-btn", onClick: copy }, "复制"),
+              h("button", { className: "dsa-btn", onClick: () => actions.openPanel && actions.openPanel(sessionId, live.id) }, "在旁支打开"),
               h("button", { className: "dsa-btn", onClick: () => actions.fork && actions.fork(sessionId) }, "升级为分支"),
               h("button", { className: "dsa-btn dsa-btn-danger", onClick: remove }, "删除"),
             ),
@@ -1038,6 +1069,7 @@ function applyAside(ctx) {
   const actions = {
     fork: (sessionId) => asForkSession(ctx, sessionId),
     locate: (sessionId, thread) => asLocateThread(ctx, sessionId, thread),
+    openPanel: (sessionId, threadId) => asOpenAsidePanel(ctx, sessionId, threadId),
   };
   try {
     slots.inject("conversation.chat.turnTail", () =>

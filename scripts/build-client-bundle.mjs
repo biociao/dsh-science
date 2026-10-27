@@ -27,9 +27,10 @@ const root = path.resolve(here, "..");
 const srcDir = path.join(root, "client", "remote-hosts-ui", "src");
 // 拼接顺序：sidebar.js（侧栏增强 applySidebar + 纯函数 sbTest）/ find-session.js
 // （侧栏「找到项目」行动作 applyFindSession + findSessionTest）/ workbench.js / roadmap.js /
-// aside.js（题外话：Turn 便签/选区浮标 + 纯函数 asTest）/ aside-tree.js（左栏树），
+// aside.js（题外话：Turn 便签/选区浮标 + 纯函数 asTest）/ aside-tree.js（左栏树）/
+// aside-panel.js（右侧栏旁支面板 + 会话菜单 + 快捷键），
 // 最后 index.js（主入口，引用以上 apply* 与 sbTest/asTest/findSessionTest）。
-const sources = ["sidebar.js", "find-session.js", "workbench.js", "roadmap.js", "aside.js", "aside-tree.js", "index.js"].map((f) => path.join(srcDir, f));
+const sources = ["sidebar.js", "find-session.js", "workbench.js", "roadmap.js", "aside.js", "aside-tree.js", "aside-panel.js", "index.js"].map((f) => path.join(srcDir, f));
 const outPath = path.join(root, "client", "remote-hosts-ui", "lib", "client.js");
 
 const BUNDLE_ID = "dsh-science";

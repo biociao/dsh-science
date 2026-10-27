@@ -75,6 +75,7 @@ function resolveConfig(config = {}) {
     maxQuestionChars: num(c.maxQuestionChars, MAX_QUESTION, 1, MAX_QUESTION),
     maxConcurrent: num(c.maxConcurrent, 3, 1, 16),
     timeoutMs: num(c.timeoutMs, 120000, 5000, 600000),
+    defaultLifecycle: c.defaultLifecycle === "kept" ? "kept" : "ephemeral",
     model: c.model && typeof c.model === "object" ? c.model : undefined,
   };
 }
@@ -190,6 +191,7 @@ function normalizeThread(raw) {
   if (str(anchorRaw.nodeKey)) anchor.nodeKey = str(anchorRaw.nodeKey).slice(0, MAX_ANCHOR_PREVIEW);
   return {
     id,
+    lifecycle: raw.lifecycle === "ephemeral" ? "ephemeral" : "kept",
     anchor,
     quote: {
       text: str(quoteRaw.text).slice(0, MAX_QUOTE),
@@ -224,6 +226,8 @@ function stateFileFor(cfg, sessionId) {
 function makeStorage(cfg) {
   // 进程内互斥：串行化同一会话的 read-modify-write；跨进程用 tmp+rename 兜底。
   const mutexes = new Map();
+  // 会话级内存文档：ephemeral 线程只活在这里；kept 线程写 sidecar。
+  const docs = new Map();
   function exclusive(key, fn) {
     const prev = mutexes.get(key) || Promise.resolve();
     const run = prev.then(() => fn(), () => fn());
@@ -231,7 +235,7 @@ function makeStorage(cfg) {
     return run;
   }
 
-  async function load(sessionId) {
+  async function readDisk(sessionId) {
     const file = stateFileFor(cfg, sessionId);
     let rawText;
     try {
@@ -253,14 +257,27 @@ function makeStorage(cfg) {
     return { doc, corrupt, file };
   }
 
+  async function load(sessionId) {
+    if (docs.has(sessionId)) return { doc: docs.get(sessionId), corrupt: false, file: stateFileFor(cfg, sessionId) };
+    const result = await readDisk(sessionId);
+    docs.set(sessionId, result.doc);
+    return result;
+  }
+
+  // 只把 lifecycle === "kept" 的线程写盘；ephemeral 永远留在内存。
   async function save(sessionId, doc) {
+    const kept = (doc.threads || []).filter((thread) => thread.lifecycle === "kept");
     const file = stateFileFor(cfg, sessionId);
+    if (kept.length === 0) {
+      await fsp.rm(file, { force: true }).catch(() => {});
+      return;
+    }
     const dir = path.dirname(file);
     await fsp.mkdir(dir, { recursive: true });
-    doc.updatedAt = new Date().toISOString();
+    const payload = { schema: 1, sessionId, threads: kept, updatedAt: doc.updatedAt };
     const tmp = path.join(dir, `.${path.basename(file)}.${process.pid}.${Date.now()}.tmp`);
     try {
-      await fsp.writeFile(tmp, JSON.stringify(doc, null, 2) + "\n", "utf8");
+      await fsp.writeFile(tmp, JSON.stringify(payload, null, 2) + "\n", "utf8");
       await fsp.rename(tmp, file);
     } catch (error) {
       await fsp.rm(tmp, { force: true }).catch(() => {});
@@ -279,40 +296,42 @@ function makeStorage(cfg) {
   }
 
   async function removeFile(sessionId) {
-    const file = stateFileFor(cfg, sessionId);
-    await fsp.rm(file, { force: true }).catch(() => {});
+    docs.delete(sessionId);
+    await fsp.rm(stateFileFor(cfg, sessionId), { force: true }).catch(() => {});
   }
 
   async function summary(limit = 200) {
+    const rows = new Map();
+    for (const [sessionId, doc] of docs) {
+      if (doc.threads.length > 0) rows.set(sessionId, { sessionId, threads: doc.threads.length, updatedAt: doc.updatedAt });
+    }
     let entries;
     try {
       entries = await fsp.readdir(cfg.stateDir, { withFileTypes: true });
     } catch (error) {
-      if (error.code === "ENOENT") return [];
+      if (error.code === "ENOENT") return [...rows.values()].slice(0, limit);
       throw sciErr("aside/io", `读取题外话目录失败：${error.message}`);
     }
-    const out = [];
     for (const entry of entries) {
-      if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
-      if (entry.name.includes(".corrupt-")) continue;
+      if (!entry.isFile() || !entry.name.endsWith(".json") || entry.name.includes(".corrupt-")) continue;
       let sessionId;
       try {
         sessionId = decodeURIComponent(entry.name.slice(0, -".json".length));
       } catch {
         continue;
       }
-      if (!SESSION_ID_RE.test(sessionId)) continue;
+      if (!SESSION_ID_RE.test(sessionId) || rows.has(sessionId)) continue;
       try {
         const raw = JSON.parse(await fsp.readFile(path.join(cfg.stateDir, entry.name), "utf8"));
         const threads = Array.isArray(raw && raw.threads) ? raw.threads.filter(Boolean).length : 0;
-        if (threads > 0) out.push({ sessionId, threads, updatedAt: str(raw.updatedAt) });
+        if (threads > 0) rows.set(sessionId, { sessionId, threads, updatedAt: str(raw.updatedAt) });
       } catch {
         /* 单个损坏文件不影响整体 */
       }
-      if (out.length >= limit) break;
     }
-    out.sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
-    return out;
+    return [...rows.values()]
+      .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))
+      .slice(0, limit);
   }
 
   return { load, save, mutate, removeFile, summary, exclusive };
@@ -551,6 +570,12 @@ export function apply(ctx, config = {}) {
     if (Number.isSafeInteger(anchorRaw.seq) && anchorRaw.seq >= 0) anchor.seq = anchorRaw.seq;
     if (str(anchorRaw.turnPreview)) anchor.turnPreview = str(anchorRaw.turnPreview).slice(0, MAX_ANCHOR_PREVIEW);
     if (str(anchorRaw.nodeKey)) anchor.nodeKey = str(anchorRaw.nodeKey).slice(0, MAX_ANCHOR_PREVIEW);
+    const lifecycle =
+      payload && (payload.keep === true || payload.lifecycle === "kept")
+        ? "kept"
+        : cfg.defaultLifecycle === "kept"
+          ? "kept"
+          : "ephemeral";
 
     let result;
     await storage.mutate(sessionId, (doc) => {
@@ -568,6 +593,7 @@ export function apply(ctx, config = {}) {
       };
       const thread = {
         id: `aside-${randomUUID()}`,
+        lifecycle,
         anchor,
         quote,
         rounds: [round],
@@ -631,6 +657,21 @@ export function apply(ctx, config = {}) {
     return { thread };
   }
 
+  async function keep(payload) {
+    const sessionId = requireSessionId(payload && payload.sessionId);
+    const threadId = requireThreadId(payload && payload.threadId);
+    let thread;
+    await storage.mutate(sessionId, (doc) => {
+      const target = doc.threads.find((item) => item.id === threadId);
+      if (!target) throw sciErr("aside/thread-not-found", "题外话线程不存在");
+      target.lifecycle = "kept";
+      target.updatedAt = new Date().toISOString();
+      thread = target;
+    });
+    invalidateSummary();
+    return { thread };
+  }
+
   async function remove(payload) {
     const sessionId = requireSessionId(payload && payload.sessionId);
     const threadId = requireThreadId(payload && payload.threadId);
@@ -678,6 +719,7 @@ export function apply(ctx, config = {}) {
     return {
       stateDir: cfg.stateDir,
       model: modelLabel() ?? null,
+      defaultLifecycle: cfg.defaultLifecycle,
       limits: {
         maxThreads: cfg.maxThreads,
         maxRounds: cfg.maxRounds,
@@ -689,7 +731,7 @@ export function apply(ctx, config = {}) {
     };
   }
 
-  const handlers = { summary: () => getSummary(), list, create, ask, update, poll, delete: remove, clear, config: effectiveConfig };
+  const handlers = { summary: () => getSummary(), list, create, ask, update, poll, delete: remove, clear, keep, config: effectiveConfig };
 
   async function handle(req, res, method) {
     if (!handlers[method]) return send(res, 404, fail(sciErr("aside/not-found", `未知方法 ${method}`)));

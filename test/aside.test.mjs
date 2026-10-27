@@ -123,6 +123,7 @@ async function main() {
     console.log("\n== 2. 创建 → 轮询 → 落盘 ==");
     const created = await app.handlers.create({
       sessionId: sessionA,
+      keep: true,
       anchor: { turn: "4", turnPreview: "batch effect 是什么？" },
       quote: { text: "batch effect", context: "……批次效应……" },
       question: "batch effect 是什么？",
@@ -201,7 +202,24 @@ async function main() {
     ok("超长问题/引用被拒绝", badQuote && String(badQuote.code).startsWith("aside/"), badQuote ? badQuote.code : "no error");
     void createdB;
 
-    console.log("\n== 5. 损坏文件备份 ==");
+    console.log("\n== 5. 生命周期：默认临时 / keep 落盘 ==");
+    const tempSession = "session-aside-temp";
+    const temp = await app.handlers.create({
+      sessionId: tempSession,
+      anchor: { turn: "1" },
+      quote: { text: "临时" },
+      question: "临时题外话",
+    });
+    const tempFile = path.join(home, "dsh-science", "aside", encodeURIComponent(tempSession) + ".json");
+    ok("默认 create 为 ephemeral", temp.thread.lifecycle === "ephemeral");
+    ok("ephemeral 不写 sidecar", !existsSync(tempFile));
+    ok("ephemeral 仍在 list/summary 中", (await app.handlers.list({ sessionId: tempSession })).threads.length === 1 && (await app.handlers.summary()).some((row) => row.sessionId === tempSession));
+    await app.handlers.keep({ sessionId: tempSession, threadId: temp.thread.id });
+    ok("keep 后变为 kept 并落盘", existsSync(tempFile));
+    const keptDoc = JSON.parse(readFileSync(tempFile, "utf8"));
+    ok("sidecar 只包含 kept 线程", keptDoc.threads.length === 1 && keptDoc.threads[0].lifecycle === "kept");
+
+    console.log("\n== 6. 损坏文件备份 ==");
     const corruptSession = "session-aside-corrupt";
     const corruptFile = path.join(home, "dsh-science", "aside", encodeURIComponent(corruptSession) + ".json");
     await mkdir(path.dirname(corruptFile), { recursive: true });
@@ -211,7 +229,7 @@ async function main() {
     const entries = await readdir(path.dirname(corruptFile));
     ok("损坏文件被重命名为 .corrupt-*.json", entries.some((entry) => entry.includes(".corrupt-")), entries.join(","));
 
-    console.log("\n== 6. HTTP 路由围栏 ==");
+    console.log("\n== 7. HTTP 路由围栏 ==");
     const route = routes[0];
     const getResponse = await callRoute(route, "list", undefined, { __method: "GET" });
     ok("GET → 405", getResponse.status === 405);
@@ -222,7 +240,7 @@ async function main() {
     const okRoute = await callRoute(route, "config", undefined);
     ok("config → 200 + 有效模型/上限", okRoute.status === 200 && okRoute.body.ok === true && okRoute.body.value.model?.provider === "test-provider");
 
-    console.log("\n== 7. dispose 中止在途生成 ==");
+    console.log("\n== 8. dispose 中止在途生成 ==");
     let streamAborted = false;
     const slowCtx = createCtx(async function* slow(options) {
       try {
@@ -262,7 +280,7 @@ async function main() {
 
   // ── 客户端 bundle + 源码注册测试 ──────────────────────────────────────
 
-  console.log("\n== 8. client bundle 契约 ==");
+  console.log("\n== 9. client bundle 契约 ==");
   const bundlePath = path.join(pkg, "client", "remote-hosts-ui", "lib", "client.js");
   const bundle = readFileSync(bundlePath, "utf8");
   let loaded = null;
@@ -309,7 +327,7 @@ async function main() {
   const normalized = t.asNormalizeThread({ id: "x", anchor: { turn: 3, seq: 7 }, rounds: [{ id: "r", question: "q", state: "done", answer: "a" }] });
   ok("asNormalizeThread 归一化 anchor/rounds", normalized.anchor.turn === "3" && normalized.anchor.seq === 7 && normalized.rounds[0].state === "done");
 
-  console.log("\n== 9. 便签归属（TurnLocation 回归）==");
+  console.log("\n== 10. 便签归属（TurnLocation 回归）==");
   const threads = [
     { id: "a", anchor: { turn: "4" }, rounds: [] },
     { id: "b", anchor: { turn: 9 }, rounds: [] },
@@ -322,9 +340,10 @@ async function main() {
   ok("无匹配返回空、空输入安全", t.asThreadsForTurn(threads, { turn: 7 }).length === 0 && t.asThreadsForTurn(undefined, turnObj).length === 0);
   ok("asTurnId 兼容对象/标量/缺省", t.asTurnId({ turn: 4 }) === "4" && t.asTurnId(9) === "9" && t.asTurnId(undefined) === "");
 
-  console.log("\n== 10. 源码注册四个 UI seat（DOM stub）==");
+  console.log("\n== 11. 源码注册四个 UI seat（DOM stub）==");
   const asideSrc = readFileSync(path.join(pkg, "client", "remote-hosts-ui", "src", "aside.js"), "utf8");
   const treeSrc = readFileSync(path.join(pkg, "client", "remote-hosts-ui", "src", "aside-tree.js"), "utf8");
+  const panelSrc = readFileSync(path.join(pkg, "client", "remote-hosts-ui", "src", "aside-panel.js"), "utf8");
   const registered = [];
   const effects = [];
   const fakeSlots = {
@@ -377,7 +396,7 @@ async function main() {
   };
   clientSandbox.globalThis = clientSandbox;
   vm.createContext(clientSandbox);
-  const source = `${asideSrc}\n${treeSrc}\n;globalThis.__applyAside = applyAside; globalThis.__applyAsideTree = applyAsideTree; globalThis.__asTest = asTest;\n`;
+  const source = `${asideSrc}\n${treeSrc}\n${panelSrc}\n;globalThis.__applyAside = applyAside; globalThis.__applyAsideTree = applyAsideTree; globalThis.__applyAsidePanel = applyAsidePanel; globalThis.__asTest = asTest;\n`;
   let sourceError = null;
   try {
     vm.runInContext(source, clientSandbox, { filename: "aside-src.js" });
@@ -400,6 +419,7 @@ async function main() {
   if (sourceError === null) {
     clientSandbox.__applyAside(ctx);
     clientSandbox.__applyAsideTree(ctx);
+    clientSandbox.__applyAsidePanel(ctx);
   }
   // summary 端点两种形状（数组 / {sessions}）都要吃
   const asT = clientSandbox.__asTest;
@@ -458,6 +478,9 @@ async function main() {
     "注册 Session 行 leading caret（题外话展开开关）",
     rowToggle?.name === "sidebar.session.row.leading" && rowToggle?.order === 20,
   );
+  const panelBody = registered.find((entry) => entry.name === "sidebar.right.pane.tab" && entry.key === "science-aside-panel");
+  ok("注册右侧栏题外话面板 body", Boolean(panelBody));
+  ok("注册会话行菜单「题外话 / 旁支」", registered.some((entry) => entry.id === "science-aside-menu"));
   ok("无 DOM / 无 slots 时 plugin.apply 静默返回", applyFailure === null, applyFailure ? String(applyFailure) : "");
 }
 

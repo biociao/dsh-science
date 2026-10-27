@@ -4125,6 +4125,7 @@ function asNormalizeThread(raw) {
   const rounds = (Array.isArray(raw.rounds) ? raw.rounds : []).filter((r) => r && typeof r === "object");
   return {
     id: String(raw.id || ""),
+    lifecycle: raw.lifecycle === "ephemeral" ? "ephemeral" : "kept",
     anchor: {
       turn: String(anchor.turn === undefined || anchor.turn === null ? "0" : anchor.turn),
       ...(Number.isSafeInteger(anchor.seq) ? { seq: anchor.seq } : {}),
@@ -4342,8 +4343,8 @@ function asStoreFor(sessionId) {
     });
     store.set({ threads: store.threads.slice() });
   };
-  store.create = async ({ anchor, quote, question }) => {
-    const value = await asApi("create", { sessionId: key, anchor, quote, question });
+  store.create = async ({ anchor, quote, question, keep }) => {
+    const value = await asApi("create", { sessionId: key, anchor, quote, question, keep: keep === true });
     store.upsertThread(value.thread);
     store.set({ focusedThreadId: value.thread.id });
     asPollRound(store, value.roundId, value.thread.id);
@@ -4371,6 +4372,12 @@ function asStoreFor(sessionId) {
     thread.anchor.seq = seq;
     store.set({ threads: store.threads.slice() });
     asApi("update", { sessionId: key, threadId, anchorSeq: seq }).catch(() => {});
+  };
+  store.keepThread = async (threadId) => {
+    const value = await asApi("keep", { sessionId: key, threadId });
+    store.upsertThread(value.thread);
+    asRefreshSummary();
+    return value.thread;
   };
   store.setFocus = (threadId) => store.set({ focusedThreadId: threadId });
   store.isOpen = (threadId) => asLoadOpen(threadId);
@@ -4590,6 +4597,29 @@ const ASIDE_CSS = `
 .dsa-thread-item:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-primary,#1f2328)}
 .dsa-thread-turn{flex:none;font-size:10px;line-height:16px;color:var(--dsw-alias-label-tertiary,#8a9099);background:var(--dsw-alias-bg-layer-3,rgba(0,0,0,.04));border-radius:99px;padding:0 5px}
 .dsa-thread-q{min-width:0;overflow:hidden;text-overflow:ellipsis}
+
+.dsa-panel{display:flex;flex-direction:column;height:100%;min-height:0;font-size:13px;color:var(--dsw-alias-label-primary,#1f2328)}
+.dsa-panel-head{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:.5px solid var(--dsw-alias-border-l2,#e6e6e1);flex:none}
+.dsa-panel-title{font-weight:600}
+.dsa-panel-count{font-size:11px;color:var(--dsw-alias-label-tertiary,#8a9099)}
+.dsa-panel-spacer{flex:1}
+.dsa-panel-tabs{display:flex;gap:4px;padding:6px 10px;overflow:auto;flex:none;border-bottom:.5px solid var(--dsw-alias-border-l2,#e6e6e1)}
+.dsa-panel-tab{display:inline-flex;align-items:center;gap:4px;max-width:170px;padding:2px 8px;border:1px solid var(--dsw-alias-border-l2,#e6e6e1);border-radius:12px;background:0 0;color:var(--dsw-alias-label-secondary,#5b616b);font:inherit;font-size:12px;cursor:pointer;flex:none}
+.dsa-panel-tab.is-active{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-primary,#1f2328)}
+.dsa-panel-tab-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsa-panel-life{font-size:10px;color:var(--dsw-alias-label-tertiary,#8a9099)}
+.dsa-panel-life.is-kept{color:var(--dsw-alias-state-success-primary,#2e7d32)}
+.dsa-panel-msgs{flex:1;min-height:0;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:10px}
+.dsa-panel-empty{color:var(--dsw-alias-label-tertiary,#8a9099);font-size:12px;line-height:20px;padding:8px 4px}
+.dsa-panel-round{display:flex;flex-direction:column;gap:4px}
+.dsa-panel-q{font-weight:600;font-size:12px;line-height:18px}
+.dsa-panel-a{white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:20px}
+.dsa-panel-a.is-muted{color:var(--dsw-alias-label-tertiary,#8a9099)}
+.dsa-panel-composer{flex:none;padding:8px 10px;border-top:.5px solid var(--dsw-alias-border-l2,#e6e6e1);display:flex;flex-direction:column;gap:6px}
+.dsa-panel-actions{display:flex;align-items:center;gap:6px}
+.dsa-panel-hint{font-size:10px;color:var(--dsw-alias-label-tertiary,#8a9099)}
+.dsa-menu-item{display:flex;align-items:center;gap:8px;width:100%;height:30px;padding:0 8px;border:0;border-radius:8px;background:0 0;color:inherit;font:inherit;font-size:13px;text-align:left;cursor:pointer}
+.dsa-menu-item:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06))}
 `;
 
 function asInjectCss() {
@@ -4748,6 +4778,7 @@ function AsideNote({ thread, store, sessionId, actions }) {
               h("button", { className: "dsa-btn", disabled: busy || thinking || !draft.trim(), onClick: submit }, thinking ? "回答中…" : busy ? "发送中…" : "追问"),
               h("span", { className: "dsa-spacer" }),
               h("button", { className: "dsa-btn", onClick: copy }, "复制"),
+              h("button", { className: "dsa-btn", onClick: () => actions.openPanel && actions.openPanel(sessionId, live.id) }, "在旁支打开"),
               h("button", { className: "dsa-btn", onClick: () => actions.fork && actions.fork(sessionId) }, "升级为分支"),
               h("button", { className: "dsa-btn dsa-btn-danger", onClick: remove }, "删除"),
             ),
@@ -5075,6 +5106,7 @@ function applyAside(ctx) {
   const actions = {
     fork: (sessionId) => asForkSession(ctx, sessionId),
     locate: (sessionId, thread) => asLocateThread(ctx, sessionId, thread),
+    openPanel: (sessionId, threadId) => asOpenAsidePanel(ctx, sessionId, threadId),
   };
   try {
     slots.inject("conversation.chat.turnTail", () =>
@@ -5555,6 +5587,267 @@ function applyAsideTree(ctx) {
 
 // 供 test/aside.test.mjs 复用：可见 Session 行收集
 asTest.asSessionOccurrences = asSessionOccurrences;
+// dsh-science 「题外话」右侧栏面板 —— 会话级旁支对话（Codex Side chat 式）
+//
+// - 入口：回合便签「在旁支打开」、会话行菜单「题外话 / 旁支」、快捷键 ⌘⇧S；
+// - 右侧栏按会话一个 tab，内部可切换多个线程，独立 composer；
+// - 生命周期：默认 ephemeral（宿主内存，关闭/退出即弃）；「保留」才写 sidecar。
+
+const ASIDE_PANEL_ID = "science-aside-panel";
+const ASIDE_PANEL_KIND = "aside";
+let asPanelContext = null;
+
+function asOpenAsidePanel(ctx, sessionId, threadId) {
+  try {
+    const sidebarRight = ctx.get("sidebarRight");
+    if (sidebarRight && typeof sidebarRight.openTab === "function") {
+      const options = threadId ? { params: { threadId } } : {};
+      sidebarRight.openTab(ASIDE_PANEL_KIND, options);
+      return true;
+    }
+  } catch {
+    /* 右侧栏不可用时静默失败 */
+  }
+  return false;
+}
+
+function asPanelTurn(sessionId) {
+  const el = asLastTurnElement(sessionId);
+  return el ? String(el.getAttribute("data-chat-turn") || "0") : "0";
+}
+
+function AsidePanel(props) {
+  const { sessionId, store, useTabInfo } = props;
+  useAsideVersion(store || asSummary);
+  const tab = useTabInfo ? useTabInfo().tab : undefined;
+  const params = (tab && tab.navigation && tab.navigation.params) || {};
+  const [selectedId, setSelectedId] = React.useState(params.threadId || "");
+  const [draft, setDraft] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState("");
+  React.useEffect(() => {
+    if (store) store.ensureLoaded();
+  }, [store]);
+  React.useEffect(() => {
+    if (params.threadId) setSelectedId(String(params.threadId));
+  }, [params.threadId]);
+  if (!store) return null;
+  const threads = store.threads || [];
+  const selected = threads.find((thread) => thread.id === selectedId) || threads[0];
+  const activeId = selected ? selected.id : "";
+  const latest = selected ? asLatestRound(selected) : undefined;
+  const thinking = Boolean(latest && latest.state === "thinking");
+  const send = async () => {
+    const question = String(draft || "").trim();
+    if (!question || busy || thinking) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (selected) {
+        await store.ask(selected.id, question);
+      } else {
+        const turnEl = asLastTurnElement(sessionId);
+        await store.create({
+          anchor: { turn: asPanelTurn(sessionId), ...(turnEl ? { turnPreview: asPreview(question, 80) } : {}) },
+          quote: { text: "", context: turnEl ? asTurnText(turnEl) : "" },
+          question,
+          keep: false,
+        });
+      }
+      setDraft("");
+    } catch (failure) {
+      setError(asErrMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const newThread = () => {
+    setSelectedId("");
+    setDraft("");
+    setError("");
+  };
+  const keepThread = async () => {
+    if (!selected) return;
+    try {
+      await store.keepThread(selected.id);
+    } catch (failure) {
+      setError(asErrMessage(failure));
+    }
+  };
+  const removeThread = async () => {
+    if (!selected) return;
+    if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm("删除这条题外话？")) return;
+    try {
+      await store.remove(selected.id);
+      setSelectedId("");
+    } catch (failure) {
+      setError(asErrMessage(failure));
+    }
+  };
+  const threadBtns = threads.map((thread) => {
+    const q = (thread.rounds && thread.rounds[0] && thread.rounds[0].question) || "题外话";
+    return h(
+      "button",
+      {
+        key: thread.id,
+        type: "button",
+        className: "dsa-panel-tab" + (thread.id === activeId ? " is-active" : ""),
+        title: q,
+        onClick: () => setSelectedId(thread.id),
+      },
+      h("span", { className: "dsa-panel-tab-text" }, asPreview(q, 18)),
+      h("span", { className: "dsa-panel-life" + (thread.lifecycle === "kept" ? " is-kept" : "") }, thread.lifecycle === "kept" ? "保留" : "临时"),
+    );
+  });
+  return h(
+    "div",
+    { className: "dsa-panel", "data-dsa-ui": "1" },
+    h(
+      "div",
+      { className: "dsa-panel-head" },
+      h("span", { className: "dsa-panel-title" }, "题外话"),
+      h("span", { className: "dsa-panel-count" }, threads.length ? threads.length + " 条" : "临时对话"),
+      h("span", { className: "dsa-panel-spacer" }),
+      h("button", { type: "button", className: "dsa-btn", onClick: newThread }, "新建"),
+    ),
+    threads.length > 0 ? h("div", { className: "dsa-panel-tabs" }, threadBtns) : null,
+    h(
+      "div",
+      { className: "dsa-panel-msgs" },
+      !selected
+        ? h("div", { className: "dsa-panel-empty" }, "新题外话：问一个不写入主会话的问题。默认临时，关闭应用即弃；需要时再「保留」。")
+        : (selected.rounds || []).map((round) =>
+            h(
+              "div",
+              { className: "dsa-panel-round", key: round.id },
+              h("div", { className: "dsa-panel-q" }, round.question),
+              h(
+                "div",
+                { className: "dsa-panel-a" + (round.state === "thinking" ? " is-muted" : "") },
+                round.state === "thinking" ? "正在思考…" : round.answer || (round.error ? "（" + round.error + "）" : ""),
+              ),
+            ),
+          ),
+      error ? h("div", { className: "dsa-error" }, error) : null,
+    ),
+    h(
+      "div",
+      { className: "dsa-panel-composer" },
+      h("textarea", {
+        className: "dsa-input",
+        value: draft,
+        placeholder: selected ? "在这个旁支里继续追问…（⌘/Ctrl+Enter 发送）" : "问一个不写入主会话的问题…",
+        onChange: (event) => setDraft(event.target.value),
+        onKeyDown: (event) => {
+          if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+            event.preventDefault();
+            send();
+          }
+        },
+      }),
+      h(
+        "div",
+        { className: "dsa-panel-actions" },
+        h("button", { type: "button", className: "dsa-btn", disabled: busy || thinking || !draft.trim(), onClick: send }, thinking ? "回答中…" : busy ? "发送中…" : "发送"),
+        selected && selected.lifecycle !== "kept"
+          ? h("button", { type: "button", className: "dsa-btn", onClick: keepThread }, "保留")
+          : null,
+        selected ? h("button", { type: "button", className: "dsa-btn dsa-btn-danger", onClick: removeThread }, "删除") : null,
+        h("span", { className: "dsa-panel-spacer" }),
+        h("span", { className: "dsa-panel-hint" }, selected ? (selected.lifecycle === "kept" ? "已保留到 sidecar" : "临时：关闭应用即弃") : "临时"),
+      ),
+    ),
+  );
+}
+
+function AsideMenuEntry(props) {
+  const sessionId = props && props.sessionId;
+  return h(
+    "button",
+    {
+      type: "button",
+      className: "dsa-menu-item",
+      onClick: (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (sessionId) asOpenAsidePanel(asPanelContext, sessionId);
+      },
+    },
+    "题外话 / 旁支",
+  );
+}
+
+function applyAsidePanel(ctx) {
+  if (typeof document === "undefined") return;
+  asPanelContext = ctx;
+  const slots = ctx.get("slots");
+  if (!slots) return;
+  const registerTabs = (tabs) => {
+    if (!tabs || typeof tabs.register !== "function") return;
+    tabs.register({
+      id: ASIDE_PANEL_ID,
+      kind: ASIDE_PANEL_KIND,
+      title: () => "题外话",
+      guide: [{ id: "aside", order: 60, title: () => "题外话", description: () => "独立旁支对话（临时）" }],
+    });
+  };
+  try {
+    const tabs = ctx.get("sidebarRightTabs");
+    if (tabs) registerTabs(tabs);
+    else if (typeof ctx.inject === "function") ctx.inject(["sidebarRightTabs"], (scope) => registerTabs(scope.sidebarRightTabs));
+  } catch {
+    /* 侧栏不可用时仅保留便签 */
+  }
+  try {
+    slots.inject("sidebar.right.pane.tab", () =>
+      slots.register(
+        {
+          name: "sidebar.right.pane.tab",
+          key: ASIDE_PANEL_ID,
+          inject: (sessionId) => ({ sessionId, store: asStoreFor(sessionId) }),
+        },
+        AsidePanel,
+      ),
+    );
+  } catch {
+    /* 忽略 */
+  }
+  try {
+    slots.inject("sidebar.workspaces.session.menu.item", () =>
+      slots.register({ name: "sidebar.workspaces.session.menu.item", id: "science-aside-menu", order: 60 }, AsideMenuEntry),
+    );
+  } catch {
+    /* 忽略 */
+  }
+  // ⌘⇧S / Ctrl+Shift+S：打开当前会话的题外话面板
+  try {
+    const shortcuts = ctx.get("shortcuts");
+    if (shortcuts && typeof shortcuts.register === "function") {
+      const defaults = {};
+      for (const profile of ["desktop:macos", "desktop:windows", "desktop:linux", "web:macos", "web:windows", "web:linux"]) {
+        defaults[profile] = { code: "KeyS", modifiers: ["primary", "shift"] };
+      }
+      const disposer = shortcuts.register({
+        id: "aside.open",
+        label: () => "题外话 / 旁支",
+        aliases: ["side chat", "aside", "题外话"],
+        defaults,
+        regions: ["page"],
+        modals: [],
+        resolve: () => {
+          const sessionId = asCurrentSessionId();
+          if (!sessionId) return { status: "blocked", reason: "没有打开的会话" };
+          return { status: "handled", run: () => asOpenAsidePanel(ctx, sessionId) };
+        },
+      });
+      if (typeof ctx.effect === "function" && typeof disposer === "function") ctx.effect(() => disposer);
+    }
+  } catch {
+    /* 快捷键服务不可用时不影响功能 */
+  }
+}
+
+asTest.asOpenAsidePanel = asOpenAsidePanel;
 // dsh-science 远程主机配置 UI —— Client 源码（正式 client 插件）
 // 构建脚本 scripts/build-client-bundle.mjs 会把本文件包装为
 // __ModuleLoader__.load({ id, factory }) 格式的 bundle（lib/client.js）。
@@ -5812,6 +6105,7 @@ function apply(ctx) {
   // 「题外话」：Turn 便签 + 选区浮标 + 输入框入口（aside.js），左栏 session 下折叠树（aside-tree.js）
   applyAside(ctx)
   applyAsideTree(ctx)
+  applyAsidePanel(ctx)
 }
 
 // 构建脚本会把 `module.exports = plugin` 追加到包装末尾（factory 内导出）。
