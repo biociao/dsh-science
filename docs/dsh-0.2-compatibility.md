@@ -28,8 +28,11 @@
 本仓库此前在科学模式 / Biomni 模式的人设 `prefix` 里写了
 `working in {{cwd}}` 与「会话绑定在 {{cwd}} 这个工作区」，升级后每次请求都在组装
 阶段失败。修复方式：删掉 `{{cwd}}` 引用，改写真「runtime context 里的
-Current working directory」；`scripts/validate-presets.mjs` 增加提示词变量门禁
-（只允许 `provider` / `model`），`test/validate-presets.test.mjs` 覆盖该回归。
+Current working directory」；提示词变量策略抽到 `scripts/preset-prompt-variables.mjs`，
+`scripts/validate-presets.mjs` 增加提示词变量门禁
+（只允许 `provider` / `model`），`test/validate-presets.test.mjs` 覆盖该回归；
+`test/preset-prompt-variables.test.mjs` 是不依赖 dsh 安装的独立门禁（解析 preset YAML
+的提示词块标量，校验两个源清单 + 两个生成补丁），已进 `npm test`。
 
 `preset/agent.cordis.yml` 和 `preset-biomni/agent.cordis.yml` 是可编辑的源清单。
 `preset/cordis.patch.yml` 与 `preset-biomni/cordis.patch.yml` 为生成文件，修改清单后运行：

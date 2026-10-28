@@ -234,10 +234,15 @@ registered variables: provider, model` —— 会话完全无法对话。
 - **修复**：`preset/agent.cordis.yml`、`preset-biomni/agent.cordis.yml` 删除全部
   `{{cwd}}` 引用，改写成「runtime context 里的 Current working directory」；重新生成
   `cordis.patch.yml`。人设里的 `{{model}}` 保留（仍是 loop 注册变量）。
-- **门禁**：`scripts/validate-presets.mjs` 新增提示词变量检查——persona 的
-  `prefix`/`suffix` 与 plan-mode 的 `section` 只允许 `provider` / `model`，其他引用按
-  失败处理并给出 `{{cwd}}` 专项提示；`test/validate-presets.test.mjs` 增加
-  未注册变量失败 / 已注册变量通过两条回归用例。
+- **门禁**：策略抽到 `scripts/preset-prompt-variables.mjs`（校验脚本与测试共用）——
+  persona 的 `prefix`/`suffix` 与 plan-mode 的 `section` 只允许 `provider` / `model`，
+  其他引用按失败处理并给出 `{{cwd}}` 专项提示；`scripts/validate-presets.mjs` 对每条
+  preset 行调用该策略，`test/validate-presets.test.mjs` 增加未注册变量失败 / 已注册
+  变量通过两条回归用例。
+- **独立回归测试**：`test/preset-prompt-variables.test.mjs` 不依赖 dsh 安装（自己解析
+  YAML 块标量），因此 node 18/20 的 CI 和离线机器也能拦住同类回归；它同时校验四个
+  真实文件（两个源清单 + 两个生成补丁），并做源清单↔生成补丁的提示词文本一致性检查
+  （忘记 `npm run build:presets` 时会报语义漂移）。已加入 `npm test` 第一项。
 - **生效**：preset 定义在 profile 启动时组装，改完必须重启 DSH（桌面端退出重开），
   已在运行的会话不会自动恢复。
 

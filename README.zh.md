@@ -89,7 +89,8 @@ profile（`dsh plugin add dsh-model-tier`）：
 > 会话一条消息都发不出去。`0.2.1-rc.3` 移除了内置 `{{cwd}}` —— 当前目录改由
 > working-directory 服务通过 runtime context 提供，需要指代时写
 > 「runtime context 里的 Current working directory」。`scripts/validate-presets.mjs`
-> 门禁会拒绝 preset 里的未注册变量。
+> 门禁会拒绝 preset 里的未注册变量；`test/preset-prompt-variables.test.mjs`
+> 不依赖 dsh 安装，独立覆盖同一回归。
 
 ### 方式 A —— profile bundle（社区标准）
 

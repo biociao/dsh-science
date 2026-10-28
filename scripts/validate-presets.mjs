@@ -41,6 +41,7 @@ import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
+import { validatePromptVariables } from "./preset-prompt-variables.mjs";
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 const pkgRoot = path.resolve(here, "..");
@@ -115,61 +116,8 @@ function collectRows(doc) {
 
 // ── 提示词变量门禁 ───────────────────────────────────────────────────────────
 //
-// dsh 的 system-prompt 对 `{{name}}` 做严格插值：引用未注册变量会让整段 system
-// prompt 组装直接抛错（unknown prompt variable "{{x}}" in section "…";
-// registered variables: provider, model），模型请求根本发不出去 —— 会话「装得上、
-// 一说话就炸」。agent loop 只注册 provider / model；dsh 0.2.1-rc.3 起内置
-// `{{cwd}}` 也已移除（工作目录改由 working-directory 服务通过 runtime context
-// 提供，见 @deepseek-ai/dsh-system-prompt README）。preset 的人设/plan 文本因此
-// 不许再引用 {{cwd}}：要指代工作区就写「runtime context 里的 Current working
-// directory」。
-//
-// 只扫「文本会被当提示词段落插值」的配置字段；其他 config 里的 {{…}} 可能是
-// 正则/模板/用户内容，不归本门禁管。
-
-const REGISTERED_PROMPT_VARIABLES = new Set(["provider", "model"]);
-const PROMPT_TEXT_FIELDS = new Map([
-  ["@deepseek-ai/dsh-persona", ["prefix", "suffix"]],
-  ["@deepseek-ai/dsh-plan-mode", ["section"]],
-]);
-const PROMPT_VARIABLE_NAME = /^[a-z][a-z0-9_]*$/;
-
-/** 取出文本里所有 `{{name}}` 引用（与 dsh 的 GROUP_AT 同语义：简单、无嵌套）。 */
-function promptVariableRefs(text) {
-  const refs = [];
-  for (let open = text.indexOf("{{"); open >= 0; open = text.indexOf("{{", open + 2)) {
-    const close = text.indexOf("}}", open + 2);
-    if (close < 0) break; // 孤立的 "{{" 在 dsh 里按字面量处理
-    refs.push(text.slice(open + 2, close));
-    open = close;
-  }
-  return refs;
-}
-
-function validatePromptVariables(name, config) {
-  const fields = PROMPT_TEXT_FIELDS.get(name);
-  if (fields === undefined) return { status: "ok" };
-  const unknown = [];
-  for (const field of fields) {
-    const text = config?.[field];
-    if (typeof text !== "string") continue;
-    for (const ref of promptVariableRefs(text)) {
-      if (!PROMPT_VARIABLE_NAME.test(ref)) {
-        unknown.push(`"{{${ref}}}"（变量名需匹配 ${String(PROMPT_VARIABLE_NAME)}）`);
-      } else if (!REGISTERED_PROMPT_VARIABLES.has(ref)) {
-        unknown.push(`"{{${ref}}}"`);
-      }
-    }
-  }
-  if (unknown.length === 0) return { status: "ok" };
-  const hint = name === "@deepseek-ai/dsh-persona" && unknown.some((u) => u.includes("cwd"))
-    ? "（0.2.1-rc.3 起内置 {{cwd}} 已移除：工作目录由 working-directory 服务的 runtime context 提供，改写真「runtime context 里的 Current working directory」）"
-    : "";
-  return {
-    status: "fail",
-    why: `提示词变量未注册：${[...new Set(unknown)].join("、")} → prompt 组装会抛 unknown prompt variable；loop 只注册 provider / model${hint}`,
-  };
-}
+// 策略与实现抽到 ./preset-prompt-variables.mjs（门禁脚本与独立回归测试共用）；
+// 这里只对每条 preset 行调用 validatePromptVariables。
 
 // ── 逐行 config 校验 ─────────────────────────────────────────────────────────
 

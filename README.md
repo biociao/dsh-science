@@ -83,7 +83,9 @@ the standalone engine tests still support Node 18/20.
 > message. `0.2.1-rc.3` removed the built-in `{{cwd}}` — the working-directory
 > service now supplies the current directory through the runtime context, so refer
 > to it as “the runtime context's Current working directory” instead. The
-> `scripts/validate-presets.mjs` gate rejects unregistered variables in presets.
+> `scripts/validate-presets.mjs` gate rejects unregistered variables in presets,
+> and `test/preset-prompt-variables.test.mjs` covers the same regression without
+> requiring a DSH install.
 
 ### Option A — profile bundle (community standard)
 
