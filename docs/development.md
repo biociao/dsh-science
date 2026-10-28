@@ -219,3 +219,25 @@ REST API，供 Web 设置页「科研工作台」调用）：
   （webServer 宿主）；`sync-engines.sh` 镜像清单加 `workbench.mjs`。
 - **测试**：smoke-test 增加「11. 科研工作台」19 项（发现/汇总/分类/列表/详情/校验/路由/
   来源校验：同源放行、跨站 403、桌面端转发放行）；`build-client-bundle.mjs --check` 一致性校验。
+
+## v0.3.1：修复 0.2.1-rc.3 下科学模式 / Biomni 模式无法对话
+
+现象：桌面端升级到 DSH `0.2.1-rc.3` 后，选中「科学模式」的会话每次请求都失败：
+`本轮运行失败 unknown prompt variable "{{cwd}}" in section "deployment:persona-prefix";
+registered variables: provider, model` —— 会话完全无法对话。
+
+- **根因**：`@deepseek-ai/dsh-system-prompt` 对 `{{name}}` 做严格插值，未注册变量会让
+  整段 system prompt 在组装阶段抛错（模型请求发不出去）。`0.2.0-rc.2` 的 agent loop
+  注册 `model` + `cwd`；`0.2.1-rc.3` 只注册 `provider` + `model`，内置 `{{cwd}}` 移除
+  （当前目录改由 working-directory 服务的 runtime context 提供）。两个 preset 的人设
+  `prefix` 里仍写着 `working in {{cwd}}` 与「会话绑定在 {{cwd}}」，于是必然失败。
+- **修复**：`preset/agent.cordis.yml`、`preset-biomni/agent.cordis.yml` 删除全部
+  `{{cwd}}` 引用，改写成「runtime context 里的 Current working directory」；重新生成
+  `cordis.patch.yml`。人设里的 `{{model}}` 保留（仍是 loop 注册变量）。
+- **门禁**：`scripts/validate-presets.mjs` 新增提示词变量检查——persona 的
+  `prefix`/`suffix` 与 plan-mode 的 `section` 只允许 `provider` / `model`，其他引用按
+  失败处理并给出 `{{cwd}}` 专项提示；`test/validate-presets.test.mjs` 增加
+  未注册变量失败 / 已注册变量通过两条回归用例。
+- **生效**：preset 定义在 profile 启动时组装，改完必须重启 DSH（桌面端退出重开），
+  已在运行的会话不会自动恢复。
+

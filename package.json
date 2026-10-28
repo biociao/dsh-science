@@ -1,6 +1,6 @@
 {
   "name": "dsh-science",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Claude Science-style research workbench for DeepSeek Harness: ReAct research-loop engine (research_* tools), multi-project workbench (research_workbench / research_project_* tools + Web panel for classifying & tracking project status), tech-roadmap canvas turning the issue board into versioned step/issue/milestone nodes joined by typed serial/parallel/feedback/loop edges (roadmap_* tools + drag/zoom canvas with AI-assisted generation), versioned artifacts with provenance (artifact_* tools), SSH remote-compute engine for long bioinformatics jobs on workstations/HPC (remote_* tools), a Biomni-style general-purpose biomedical agent mode (retrieval-augmented planning + code-first execution + reflection: biomni_* tools + preset-biomni), and 14 science skills for genomics / pathogens / bioinformatics. Ships the tiered cross-provider model router via the companion dsh-model-tier bundle.",
   "type": "module",
   "license": "MIT",

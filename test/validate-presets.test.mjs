@@ -27,6 +27,21 @@ try {
     assert.equal(invalid.status, 1, invalid.stdout + invalid.stderr);
     assert.match(invalid.stdout + invalid.stderr, /FAIL.*invalid/);
     console.log('✔ Default-exported Config rejects invalid configuration');
+
+    // 0.2.1-rc.3 removed the built-in {{cwd}} prompt variable: a persona that
+    // still references it mounts fine but fails every prompt assembly. The gate
+    // must catch it, and must accept the registered {{model}} variable.
+    await writeFile(file, "- id: persona\n  name: '@deepseek-ai/dsh-persona'\n  config:\n    prefix: 'Working in {{cwd}} as {{model}}'\n");
+    const unknownVariable = run();
+    const unknownOutput = unknownVariable.stdout + unknownVariable.stderr;
+    assert.equal(unknownVariable.status, 1, unknownOutput);
+    assert.match(unknownOutput, /提示词变量未注册.*\{\{cwd\}\}/);
+    console.log('✔ Unregistered {{cwd}} prompt variable fails validation');
+
+    await writeFile(file, "- id: persona\n  name: '@deepseek-ai/dsh-persona'\n  config:\n    prefix: 'Working in {{model}}'\n");
+    const registeredVariable = run();
+    assert.equal(registeredVariable.status, 0, registeredVariable.stdout + registeredVariable.stderr);
+    console.log('✔ Registered {{model}} prompt variable passes validation');
   }
 } finally {
   await rm(dir, { recursive: true, force: true });

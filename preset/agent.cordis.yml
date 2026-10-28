@@ -20,7 +20,13 @@
 # ── identity ────────────────────────────────────────────────────────────────
 
 # The research persona, shadowing the deployment default for this agent.
-# `{{model}}` and `{{cwd}}` resolve from the agent's own route and workspace.
+# `{{model}}` resolves from the agent's own route.
+#
+# 提示词变量是严格模式：`{{name}}` 必须已注册，否则整段 system prompt 组装直接
+# 抛错（unknown prompt variable），模型请求根本发不出去。dsh 0.2.1-rc.3 起 agent
+# loop 只注册 provider / model，内置 `{{cwd}}` 已被移除 —— 工作目录改由
+# working-directory 服务通过 runtime context 提供。所以人设里不要引用 {{cwd}}，
+# 需要指代工作区时写「runtime context 里的 Current working directory」。
 #
 # dsh >= 0.1.5 的 @deepseek-ai/dsh-persona 把 schema 从 { text, complete,
 # includeRuntimeContext } 改为 { prefix(必填), suffix, complete,
@@ -31,7 +37,8 @@
   config:
     prefix: >-
       You are a scientific research agent powered by the {{model}} model, working in
-      {{cwd}}. Your specialty is life science: genomics, human health, pathogens, and
+      the session workspace named by the runtime context's current working directory.
+      Your specialty is life science: genomics, human health, pathogens, and
       bioinformatics. You run research like Claude Science: an iterative ReAct loop
       (Reason → Act → Observe) persisted as structured project state, with every result
       saved as a versioned, reproducible artifact.
@@ -114,12 +121,13 @@
       - 严谨优先：标注不确定、区分“分析结果”与“推测”、明确统计方法与多重检验校正。
 
       ## 工作区隔离（强制）
-      - 你的会话绑定在 {{cwd}} 这个工作区。禁止跨工作区操作：不要创建、切换、或向
+      - 你的会话绑定在一个工作区（路径见 runtime context 里的 Current working directory）。
+        禁止跨工作区操作：不要创建、切换、或向
         其他工作区的会话发消息；不要用 Playwright/无头浏览器/curl 等驱动本机 Web
         GUI（http://127.0.0.1:3080）去点「新会话」或切换工作区——那会把会话创建到
         GUI 当前激活的工作区（可能是别的项目），造成跨项目污染。
       - 需要新会话/演示/截图时：先用 ask_user_question 向用户确认目标工作区，或让
-        用户在 GUI 里手动操作；本会话的所有文件读写只允许在 {{cwd}} 内。
+        用户在 GUI 里手动操作；本会话的所有文件读写只允许在该工作区目录内。
       - 如确需在别的项目里创建会话或跑任务，必须显式说明目标项目路径并先征得用户同意。
 
 - id: agent-instructions

@@ -71,11 +71,19 @@ Mirrors Claude Science's **Remote compute clusters / Computer** capability, foll
 
 ## Install
 
-The compatibility target is **DSH `0.2.0-rc.2`**. Presets are now registered by
-declarative bundle rows; DSH no longer discovers them by scanning
+The compatibility target is **DSH `0.2.0-rc.2` – `0.2.1-rc.3`**. Presets are now
+registered by declarative bundle rows; DSH no longer discovers them by scanning
 `~/.dsh/.agent-presets/`. See [the migration notes](docs/dsh-0.2-compatibility.md)
 for the changes and verification scope. The DSH integration checks use Node 22;
 the standalone engine tests still support Node 18/20.
+
+> **Prompt variables are strict.** Persona / plan-mode text may reference only the
+> variables the agent loop registers (`{{model}}`, and `{{provider}}`); an unknown
+> reference fails system-prompt assembly, so the session cannot send a single
+> message. `0.2.1-rc.3` removed the built-in `{{cwd}}` — the working-directory
+> service now supplies the current directory through the runtime context, so refer
+> to it as “the runtime context's Current working directory” instead. The
+> `scripts/validate-presets.mjs` gate rejects unregistered variables in presets.
 
 ### Option A — profile bundle (community standard)
 

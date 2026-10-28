@@ -79,10 +79,17 @@ profile（`dsh plugin add dsh-model-tier`）：
 
 ## 安装
 
-当前兼容目标是 **DSH `0.2.0-rc.2`**。preset 改为通过 bundle 的声明式配置注册；
+当前兼容目标是 **DSH `0.2.0-rc.2` – `0.2.1-rc.3`**。preset 改为通过 bundle 的声明式配置注册；
 新版 DSH 不再扫描 `~/.dsh/.agent-presets/` 自动发现 preset。
 变更与验证范围见 [兼容性迁移说明](docs/dsh-0.2-compatibility.md)。
 真实 DSH 集成检查使用 Node 22；独立引擎测试仍覆盖 Node 18/20。
+
+> **提示词变量是严格校验的。** 人设 / plan-mode 文本只能引用 agent loop 注册的变量
+> （`{{model}}`，以及 `{{provider}}`）；引用未注册变量会让 system prompt 组装直接失败，
+> 会话一条消息都发不出去。`0.2.1-rc.3` 移除了内置 `{{cwd}}` —— 当前目录改由
+> working-directory 服务通过 runtime context 提供，需要指代时写
+> 「runtime context 里的 Current working directory」。`scripts/validate-presets.mjs`
+> 门禁会拒绝 preset 里的未注册变量。
 
 ### 方式 A —— profile bundle（社区标准）
 

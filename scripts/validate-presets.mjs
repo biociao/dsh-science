@@ -11,13 +11,16 @@
  *     - preset 挂载发生在会话选中它时，引导日志里看不到。
  *   于是 schema 破坏（历史上：@deepseek-ai/dsh-persona 在 0.1.5 把 `text` 改成
  *   `prefix`，导致 persona 行报 `$.prefix missing required value`）会静默漏过所有门禁。
- *   本脚本把「逐行 config 校验」做成常驻门禁。
+ *   本脚本把「逐行 config 校验」做成常驻门禁；另加「提示词变量门禁」——
+ *   0.2.1-rc.3 起 system-prompt 不再注册内置 `{{cwd}}`，人设里留着它会让每次
+ *   请求都在组装阶段抛 unknown prompt variable（会话完全无法对话）。
  *
  * WHAT
  *   1. 解析两个 preset 的 agent.cordis.yml（含 dsh 自定义 `!!js` tag、group 嵌套行）；
  *   2. 对每个 `@deepseek-ai/*` 行（含 config.plugins）取命名或默认导出的 Config / resolveConfig 校验；
  *      包缺失算失败，无 schema 的插件才跳过；
- *   3. 校验各 package.json 的 `dsh.client.inject` 条目在 dsh 发行版里存在
+ *   3. 校验 persona / plan-mode 的提示词文本只引用已注册变量（provider / model）；
+ *   4. 校验各 package.json 的 `dsh.client.inject` 条目在 dsh 发行版里存在
  *      （0.1.5 起 @deepseek-ai/dsh-client-runtime 已被移除，写进去只会被静默跳过）。
  *
  * USAGE
@@ -30,7 +33,7 @@
  *
  * EXIT CODES
  *   0 ok（含「无法解析 dsh 且未 REQUIRE」的跳过）
- *   1 有 config 校验失败 / inject 条目缺失 / REQUIRE=1 但无法校验
+ *   1 有 config 校验失败 / 提示词变量未注册 / inject 条目缺失 / REQUIRE=1 但无法校验
  */
 
 import { promises as fsp, existsSync } from "node:fs";
@@ -110,6 +113,64 @@ function collectRows(doc) {
   return out;
 }
 
+// ── 提示词变量门禁 ───────────────────────────────────────────────────────────
+//
+// dsh 的 system-prompt 对 `{{name}}` 做严格插值：引用未注册变量会让整段 system
+// prompt 组装直接抛错（unknown prompt variable "{{x}}" in section "…";
+// registered variables: provider, model），模型请求根本发不出去 —— 会话「装得上、
+// 一说话就炸」。agent loop 只注册 provider / model；dsh 0.2.1-rc.3 起内置
+// `{{cwd}}` 也已移除（工作目录改由 working-directory 服务通过 runtime context
+// 提供，见 @deepseek-ai/dsh-system-prompt README）。preset 的人设/plan 文本因此
+// 不许再引用 {{cwd}}：要指代工作区就写「runtime context 里的 Current working
+// directory」。
+//
+// 只扫「文本会被当提示词段落插值」的配置字段；其他 config 里的 {{…}} 可能是
+// 正则/模板/用户内容，不归本门禁管。
+
+const REGISTERED_PROMPT_VARIABLES = new Set(["provider", "model"]);
+const PROMPT_TEXT_FIELDS = new Map([
+  ["@deepseek-ai/dsh-persona", ["prefix", "suffix"]],
+  ["@deepseek-ai/dsh-plan-mode", ["section"]],
+]);
+const PROMPT_VARIABLE_NAME = /^[a-z][a-z0-9_]*$/;
+
+/** 取出文本里所有 `{{name}}` 引用（与 dsh 的 GROUP_AT 同语义：简单、无嵌套）。 */
+function promptVariableRefs(text) {
+  const refs = [];
+  for (let open = text.indexOf("{{"); open >= 0; open = text.indexOf("{{", open + 2)) {
+    const close = text.indexOf("}}", open + 2);
+    if (close < 0) break; // 孤立的 "{{" 在 dsh 里按字面量处理
+    refs.push(text.slice(open + 2, close));
+    open = close;
+  }
+  return refs;
+}
+
+function validatePromptVariables(name, config) {
+  const fields = PROMPT_TEXT_FIELDS.get(name);
+  if (fields === undefined) return { status: "ok" };
+  const unknown = [];
+  for (const field of fields) {
+    const text = config?.[field];
+    if (typeof text !== "string") continue;
+    for (const ref of promptVariableRefs(text)) {
+      if (!PROMPT_VARIABLE_NAME.test(ref)) {
+        unknown.push(`"{{${ref}}}"（变量名需匹配 ${String(PROMPT_VARIABLE_NAME)}）`);
+      } else if (!REGISTERED_PROMPT_VARIABLES.has(ref)) {
+        unknown.push(`"{{${ref}}}"`);
+      }
+    }
+  }
+  if (unknown.length === 0) return { status: "ok" };
+  const hint = name === "@deepseek-ai/dsh-persona" && unknown.some((u) => u.includes("cwd"))
+    ? "（0.2.1-rc.3 起内置 {{cwd}} 已移除：工作目录由 working-directory 服务的 runtime context 提供，改写真「runtime context 里的 Current working directory」）"
+    : "";
+  return {
+    status: "fail",
+    why: `提示词变量未注册：${[...new Set(unknown)].join("、")} → prompt 组装会抛 unknown prompt variable；loop 只注册 provider / model${hint}`,
+  };
+}
+
 // ── 逐行 config 校验 ─────────────────────────────────────────────────────────
 
 async function validateRowConfig(name, config) {
@@ -173,6 +234,12 @@ for (const file of files) {
     const name = row.name;
     if (typeof name !== "string" || !name.startsWith("@deepseek-ai/")) continue;
     const id = typeof row.id === "string" && row.id !== "" ? row.id : "(no id)";
+    const vars = validatePromptVariables(name, row.config ?? {});
+    if (vars.status === "fail") {
+      console.error(`  FAIL   ${id} -> ${name}\n         ${vars.why}`);
+      failures++;
+      continue;
+    }
     // eslint-disable-next-line no-await-in-loop
     const res = await validateRowConfig(name, row.config ?? {});
     if (res.status === "ok") {

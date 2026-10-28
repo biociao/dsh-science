@@ -15,6 +15,22 @@
 | `/goal` 命令 | 新版 Web profile 禁用了宿主 `command-goal` 行，标准 preset 自行注册 | 科学模式与 Biomni 模式在自己的插件清单注册命令 |
 | 发布门禁 | 旧门禁固定在 `0.1.5-rc.1`，单看 boot 无法证明 preset 子插件可挂载和执行 | CI 与发布固定 `0.2.0-rc.2`，并检查真实 preset 挂载、工具执行、workflow 与 HTTP 路由 |
 
+### 0.2.1-rc.3：`{{cwd}}` 提示词变量被移除
+
+`@deepseek-ai/dsh-system-prompt` 的变量插值是**严格模式**：`{{name}}` 必须已注册，
+否则整段 system prompt 组装抛 `unknown prompt variable "{{…}}" in section "…"`，
+模型请求根本发不出去（会话「能挂载、一说话就炸」）。
+
+- `0.2.0-rc.2` 的 agent loop 注册 `model` 与 `cwd`；
+- `0.2.1-rc.3` 起只注册 `provider` 与 `model`，内置 `{{cwd}}` 移除，当前目录改由
+  working-directory 服务以 runtime context（`Current working directory: …`）提供。
+
+本仓库此前在科学模式 / Biomni 模式的人设 `prefix` 里写了
+`working in {{cwd}}` 与「会话绑定在 {{cwd}} 这个工作区」，升级后每次请求都在组装
+阶段失败。修复方式：删掉 `{{cwd}}` 引用，改写真「runtime context 里的
+Current working directory」；`scripts/validate-presets.mjs` 增加提示词变量门禁
+（只允许 `provider` / `model`），`test/validate-presets.test.mjs` 覆盖该回归。
+
 `preset/agent.cordis.yml` 和 `preset-biomni/agent.cordis.yml` 是可编辑的源清单。
 `preset/cordis.patch.yml` 与 `preset-biomni/cordis.patch.yml` 为生成文件，修改清单后运行：
 
