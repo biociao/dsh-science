@@ -58,6 +58,20 @@ export function apply(ctx, config) {
             note: 'toolruntime apply',
           });
           await call('roadmap_link', { root: cwd, action: 'remove', id: 'e1' });
+          // NGS 运行卡片：只创建不可变计划并读取运行列表（不执行、不触发审批）
+          const ngsRoot = path.join(cwd, 'ngs-probe');
+          await mkdir(ngsRoot, { recursive: true });
+          const ngsPlan = await call('ngs_plan', {
+            root: ngsRoot,
+            display_name: 'compatibility probe plan',
+            target: 'local',
+            cwd: ngsRoot,
+            command: ['/bin/sh', '-c', 'true'],
+            timeout_minutes: 5,
+          });
+          assert(ngsPlan.plan_id && ngsPlan.plan_checksum, 'ngs_plan did not return plan identity');
+          const ngsList = await call('ngs_list', { root: ngsRoot });
+          assert(Array.isArray(ngsList.runs), 'ngs_list did not return runs');
         } else {
           await call('biomni_retrieve', { query: 'single cell RNA analysis' });
           await call('biomni_plan_init', { task: 'Compatibility test' });
@@ -125,6 +139,16 @@ export function apply(ctx, config) {
           assert.equal(data.ok, true, `${endpoint}: ${JSON.stringify(data)}`);
           passed.push(`HTTP ${endpoint}`);
         }
+        // NGS 卡片轮询路由是 GET：单独验证（GET + 回环 Host / 同源 Origin）
+        const ngsCwd = path.join(config.workspace, 'ngs-http');
+        await mkdir(ngsCwd, { recursive: true });
+        const ngsHttp = await fetch(`${origin}/dsh-science/ngs/list?cwd=${encodeURIComponent(ngsCwd)}`, {
+          method: 'GET', headers: { origin }, signal: AbortSignal.timeout(5000),
+        });
+        assert.equal(ngsHttp.status, 200, '/dsh-science/ngs/list');
+        const ngsHttpData = await ngsHttp.json();
+        assert.equal(ngsHttpData.ok, true, JSON.stringify(ngsHttpData));
+        passed.push('HTTP GET /dsh-science/ngs/list');
       }
       result = { ok: true, passed };
     } catch (error) {

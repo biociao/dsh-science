@@ -190,6 +190,7 @@ archive_artifact()                                 # 9. 归档 + 溯源
 | 资源闸门 | 扩 `data-inventory`/`conda-environments`：写 `references/` bundle 清单 + `envs/` 锁文件 |
 | run envelope | 用 `artifact_save`（版本+溯源+哈希）+ `research_findings`（观察/结论），目录 `experiments/E01/{code,results,log.md}` 补 `run_manifest.json` |
 | dry-run / 批准 | 命令先落 `code/run.sh` 供 review，再执行；远程大任务走 `remote_run`（审批） |
+| 运行卡片 / 观测 | `ngs_plan` 冻结不可变计划（plan_id + sha256）→ `ngs_run` 原生审批后按精确 argv 启动（本地/SSH）→ `ngs_observe` 把 Snakemake 原生日志解析成 `ExecutionObservation`（counts/progress/process/attempts）；对话卡片把 `ngs_plan`/`ngs_run` 注册为 `tool.call.toolview` 视图并每 2.5s 轮询 `/dsh-science/ngs/run` |
 | 复核产物 | `scientific-reviewer` 对照日志与工件评审；QC 判据写成 `qc_verdict.json` 式机器可读文件 |
 | 成熟度诚实 | 在 design.md 标注本条流程是"本地可跑"还是"仅规划" |
 
