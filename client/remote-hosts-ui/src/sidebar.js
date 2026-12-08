@@ -24,16 +24,21 @@
 const SIDEBAR_CSS = `
 .dshsci-section{flex:none;display:flex;flex-direction:column;min-width:0;margin:2px 0 0}
 .dshsci-section.is-hidden{display:none}
-.dshsci-section-head{display:flex;align-items:center;gap:4px;height:36px;padding:0 4px;color:var(--dsw-alias-label-tertiary);font-size:14px;line-height:20px;font-weight:400;user-select:none}
+/* 起始内缩跟随宿主 sectionHeader 的 --dsh-sidebar-row-padding（0.2.1 起为 12px，等于
+   「行内缩 9px + 3px paint inset」），这样注入的 caret / 标题与原生「工作区」标题在
+   同一 x，也能对齐原生项目行/会话行的 16px 图标列；旧宿主没有该变量时退回 4px。 */
+.dshsci-section-head{display:flex;align-items:center;gap:4px;height:36px;padding:0 4px;padding-left:var(--dsh-sidebar-row-padding,4px);color:var(--dsw-alias-label-tertiary);font-size:14px;line-height:20px;font-weight:400;user-select:none}
 .dshsci-section-head-btn{display:inline-flex;align-items:center;gap:4px;border:0;background:0 0;color:inherit;font:inherit;font-weight:inherit;cursor:pointer;padding:0;border-radius:4px}
 .dshsci-section-head-btn:focus-visible{outline:1px solid var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));outline-offset:2px}
+/* 与原生 .sectionLabel 同步的 1px 光学左移，让两段标题的正文墨迹落在同一 x。 */
+.dshsci-section-label{position:relative;left:-1px}
 .dshsci-section-caret{display:inline-flex;transition:transform .12s ease;transform:rotate(90deg);opacity:.85}
 .dshsci-section.is-collapsed .dshsci-section-caret{transform:rotate(0deg)}
 .dshsci-section-count{margin-inline-start:auto;font-size:11px;font-variant-numeric:tabular-nums;opacity:.9}
 .dshsci-section-body{display:flex;flex-direction:column;gap:1px;min-width:0}
 .dshsci-section.is-collapsed .dshsci-section-body{display:none}
-.dshsci-section-empty{padding:2px 8px 8px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
-.dshsci-recent-row{position:relative;display:flex;align-items:center;gap:6px;height:28px;min-width:0;padding:0 6px;border-radius:var(--dsw-radius-md,8px);cursor:pointer;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;user-select:none}
+.dshsci-section-empty{padding:2px 8px 8px;padding-left:var(--dsh-sidebar-row-padding,8px);font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
+.dshsci-recent-row{position:relative;display:flex;align-items:center;gap:6px;height:28px;min-width:0;padding:0 6px;padding-left:var(--dsh-sidebar-row-padding,6px);border-radius:var(--dsw-radius-md,8px);cursor:pointer;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;user-select:none}
 .dshsci-recent-row:hover,.dshsci-recent-row:focus-visible{background:var(--dsw-alias-interactive-bg-hover);outline:none}
 .dshsci-recent-ico{display:inline-flex;flex:none;width:16px;height:16px;align-items:center;justify-content:center;color:var(--dsw-alias-label-tertiary)}
 .dshsci-recent-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -45,20 +50,67 @@ const SIDEBAR_CSS = `
    避免展开大量会话时把「工作区 / 最近」挤掉。overflow 必须 !important：原生
    regionArea 的 overflow:hidden 与属性选择器同权重且加载更晚，不加 !important
    会被覆盖成 hidden（内容被裁切、鼠标滚轮无法滚动）。 */
-[data-dshsci-scroll="1"]{overflow-y:auto!important;overflow-x:hidden!important;min-height:0}
+[data-dshsci-scroll="1"]{overflow-y:auto!important;overflow-x:hidden!important;min-height:0;scroll-padding-top:108px}
 [data-dshsci-scroll="1"] > div:not([data-dshsci-section]){flex:0 0 auto;min-height:0}
-[data-dshsci-scroll="1"] [data-dshsci-browser="1"]{flex:0 0 auto;height:auto;min-height:0;overflow:visible}
-[data-dshsci-scroll="1"] [data-dshsci-browser="1"] > [class*="_listArea"]{flex:0 0 auto;min-height:0;overflow:visible}
+[data-dshsci-scroll="1"] [data-dshsci-browser="1"]{flex:0 0 auto;height:auto;min-height:0;max-height:none!important;overflow:visible}
+[data-dshsci-scroll="1"] [data-dshsci-browser="1"] > [class*="_listArea"]{flex:0 0 auto;min-height:0;overflow:visible!important;overflow-y:visible!important}
 [data-dshsci-scroll="1"] [class*="_treeBody"]{flex:0 0 auto;min-height:0;height:auto}
 [data-dshsci-scroll="1"] [class*="_list"]{flex:0 0 auto!important;height:auto!important;max-height:none!important;overflow:visible!important;padding-bottom:8px}
 [data-dshsci-scroll="1"] [class*="_fade"]{display:none}
 [data-dshsci-scroll="1"] .dshsci-section-body{overflow:visible;max-height:none}
+/* ── DSH 0.2.2+：外壳视口（scrollArea）也会滚动，页面上出现「两种滚动模式」 ──────
+   0.2.2 把「插件 / 自动化任务 / 更多」导航行也放进了外壳自己的滚动视口，并给「工作区」
+   区块单独绑定滚动（scroll handoff）。结果是：向下滚时导航先被滚走（插件…整块消失），
+   同时外壳视口和区块列表各有一个滚动条。这里把外壳视口改成**不滚动的固定列**：
+   导航行留在顶部，只有中段 regionArea 滚动 —— 导航与「置顶」标题都不动，
+   「工作区 / 最近」标题按 top:0 / 36px 分组吸顶（滚动到置顶下方就停住）。
+   · 视口原来的 grid 三列（4px / 1fr / padding-2px）与左右负 margin 用 padding 还原，
+     注入行与原生行横向对齐不变；:before/:after 两个网格占位在 flex 下自然为 0 高。
+   · 视口上的 wheel 监听由 JS 在 capture 阶段拦掉（外壳的 handoff 会 preventDefault
+     并把滚动量分给「视口 + 区块」，中段收不到滚轮），见 applySidebar 里的 onViewportWheel。 */
+[data-dshsci-viewport="1"]{display:flex!important;flex-direction:column!important;overflow:hidden!important;padding-left:4px!important;padding-right:calc(var(--dsh-sidebar-inline-padding,8px) - 2px)!important}
+[data-dshsci-viewport="1"] > [class*="_panelList"]{flex:0 0 auto!important}
+[data-dshsci-viewport="1"] > [data-dshsci-region="1"]{flex:1 1 auto!important;min-height:0!important}
+/* 「工作区」区块的根节点用 display:contents 退掉自己的盒子：这样原生「工作区」标题的
+   sticky 包含块从「这一小段工作区」扩到整个中段 —— 否则工作区一折叠（只剩 36px 标题）或
+   滚过工作区内容后，标题就跟着滚出/被「最近」标题顶掉，表现为「工作区消失」。
+   0.2.1 的根节点带 padding-right，退掉盒子会改宽度，所以只在 0.2.2 视口模式启用。 */
+[data-dshsci-viewport="1"] [data-dshsci-browser="1"]{display:contents!important}
+/* 0.2.2 视口模式下三行标题都常驻（最近 0 / 置顶 36 / 工作区 72），所以滚动内边距按三行算。 */
+[data-dshsci-viewport="1"] [data-dshsci-scroll="1"]{scroll-padding-top:108px}
+/* ── 标题常驻（吸顶）：上下滚动中段时只让项目 / 会话列表滚 ─────────────────────
+   自上而下三行标题各自钉在自己的位置：「最近」钉在滚动区顶部（0px）、「置顶」钉在 36px、
+   原生「工作区」钉在 72px，并且**都一直留在那里**（不随内容滚走、互不顶掉）。三行标题都铺
+   不透明底色，列表从标题底下滚过去。
+   · 注入的两个 section 用 display:contents 退掉自己的盒子 —— 这样 sticky 的包含块变成整个
+     regionArea；否则标题只在「自己那一小段」内生效，一滚出该段就跟着消失。
+   · 原生「工作区」标题自带 margin-top:2px，吸顶时归零，避免和上一行标题之间露出 2px 缝。
+   · 背景必须**不透明**：滚动内容会从标题底下穿过，半透明/backdrop-filter 会让文字透出来，
+     而且 backdrop-filter 在滚动容器里还可能把虚化区域画到标题框外（表现为整片发灰）。
+     侧栏非 macOS 时是实色 --dsw-specific-sidebar-fill，标题用同色即完全贴合；macOS 侧栏
+     由系统毛玻璃材质着色（外观随壁纸变），用不透明的 --dsw-alias-bg-layer-3 近似该材质色
+     （深色主题 #353638，浅色主题 #fff），标题行与侧栏底色基本一致、且完全挡住下面的列表。
+   · 侧栏收起为 rail / 进入搜索视图时 resetScrollMarkers 会摘掉 data-dshsci-scroll，
+     这些规则随之失效，恢复原生滚动行为。 */
+[data-dshsci-scroll="1"] [data-dshsci-section="pinned"]:not(.is-hidden),
+[data-dshsci-scroll="1"] [data-dshsci-section="recents"]:not(.is-hidden){display:contents}
+[data-dshsci-scroll="1"] [data-dshsci-section="pinned"] > *,
+[data-dshsci-scroll="1"] [data-dshsci-section="recents"] > *{flex:0 0 auto;min-height:0}
+[data-dshsci-scroll="1"] [data-dshsci-section="pinned"] > .dshsci-section-head,
+[data-dshsci-scroll="1"] [data-dshsci-section="recents"] > .dshsci-section-head,
+[data-dshsci-scroll="1"] [data-dshsci-browser="1"] > [class*="_sectionHeader"]{position:sticky;top:72px;z-index:4;border-radius:0;background:var(--dsw-specific-sidebar-fill,var(--dsw-alias-bg-base,#1b1b1c))}
+[data-dshsci-scroll="1"] [data-dshsci-browser="1"] > [class*="_sectionHeader"]{margin-top:0}
+[data-dshsci-scroll="1"] [data-dshsci-section="pinned"] > .dshsci-section-head{top:36px;z-index:5}
+[data-dshsci-scroll="1"] [data-dshsci-section="recents"] > .dshsci-section-head{top:0;z-index:6}
+[data-platform=darwin] [data-dshsci-scroll="1"] [data-dshsci-section="pinned"] > .dshsci-section-head,
+[data-platform=darwin] [data-dshsci-scroll="1"] [data-dshsci-section="recents"] > .dshsci-section-head,
+[data-platform=darwin] [data-dshsci-scroll="1"] [data-dshsci-browser="1"] > [class*="_sectionHeader"]{background:var(--dsw-alias-bg-layer-3,#353638)}
 [data-dshsci-workspaces="collapsed"] .dshsci-workspaces-toggle .dshsci-section-caret{transform:rotate(0deg)}
 [data-dshsci-workspaces="collapsed"] > [class*="_listArea"]{display:none!important}
 [data-dshsci-workspaces="collapsed"] [class*="_sectionHeader"]{justify-content:flex-start}
 [data-dshsci-workspaces="collapsed"] [class*="_sectionHeader"] [class*="_searchSlot"],
 [data-dshsci-workspaces="collapsed"] [class*="_sectionHeader"] [class*="_headerActions"]{display:none!important}
-.dshsci-pinned-row{position:relative;display:flex;align-items:center;gap:6px;height:34px;min-width:0;padding:0 8px;border-radius:var(--dsw-radius-md,8px);cursor:pointer;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;user-select:none}
+.dshsci-pinned-row{position:relative;display:flex;align-items:center;gap:6px;height:34px;min-width:0;padding:0 8px;padding-left:var(--dsh-sidebar-row-padding,8px);border-radius:var(--dsw-radius-md,8px);cursor:pointer;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;user-select:none}
 .dshsci-pinned-row:hover,.dshsci-pinned-row:focus-visible{background:var(--dsw-alias-interactive-bg-hover);outline:none}
 .dshsci-pin-ico{display:inline-flex;flex:none;width:16px;height:16px;align-items:center;justify-content:center;color:var(--dsw-alias-label-tertiary)}
 .dshsci-pinned-row .dshsci-pinned-caret{display:none}
@@ -101,13 +153,16 @@ const SIDEBAR_CSS = `
 .dshsci-pinned-caret:focus-visible{outline:1px solid var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));outline-offset:2px}
 .dshsci-pinned-caret .dshsci-section-caret{transform:rotate(0deg)}
 .dshsci-pinned-row.is-open .dshsci-pinned-caret .dshsci-section-caret{transform:rotate(90deg)}
-.dshsci-pinned-session{display:flex;align-items:center;gap:4px;height:32px;min-width:0;padding:0 8px;border-radius:var(--dsw-radius-md,8px);cursor:pointer;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;user-select:none}
+.dshsci-pinned-session{display:flex;align-items:center;gap:6px;height:32px;min-width:0;padding:0 8px;padding-left:var(--dsh-sidebar-row-padding,8px);border-radius:var(--dsw-radius-md,8px);cursor:pointer;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;user-select:none}
 .dshsci-pinned-session:hover,.dshsci-pinned-session:focus-visible{background:var(--dsw-alias-interactive-bg-hover);outline:none}
 .dshsci-session-slot{display:inline-flex;flex:none;align-items:center;justify-content:center;width:16px;height:16px}
 .dshsci-session-dot{width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-brand-primary)}
 .dshsci-pinned-session .dshsci-recent-time{font-size:11px}
-.dshsci-pinned-more-sessions{display:flex;align-items:center;min-height:26px;margin:0;padding:0 8px 0 26px;border:0;background:0 0;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;line-height:18px;cursor:pointer;text-align:left;border-radius:var(--dsw-radius-md,8px)}
+.dshsci-pinned-more-sessions{display:flex;align-items:center;min-height:26px;margin:0;padding:0 8px;padding-left:calc(var(--dsh-sidebar-row-padding,8px) + 16px + 6px);border:0;background:0 0;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;line-height:18px;cursor:pointer;text-align:left;border-radius:var(--dsw-radius-md,8px)}
 .dshsci-pinned-more-sessions:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+/* 「最近」的「展开更多」：与最近会话行的标题列对齐（行内缩 + 16px 图标列 + 6px 间距）。 */
+.dshsci-recents-more{display:flex;align-items:center;min-height:26px;margin:0;padding:0 8px;padding-left:calc(var(--dsh-sidebar-row-padding,6px) + 16px + 6px);border:0;background:0 0;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;line-height:18px;cursor:pointer;text-align:left;border-radius:var(--dsw-radius-md,8px)}
+.dshsci-recents-more:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dshsci-row-pin{position:absolute;right:6px;top:50%;transform:translateY(-50%);display:inline-flex;pointer-events:none;color:var(--dsw-alias-label-caption,var(--dsw-alias-label-tertiary))}
 [data-row-key^="workspace:"]:hover .dshsci-row-pin,[data-row-key^="workspace:"]:focus-within .dshsci-row-pin{opacity:0}
 [data-row-key^="workspace:"]{position:relative}
@@ -246,10 +301,10 @@ function sbNormalizePins(raw) {
   return out
 }
 
-// ── 「找到项目」的轮转顺序（置顶 → 工作区 → 最近）──
-// 同一个会话可以同时出现在三个 section 里：置顶项目展开后的内联会话、原生工作区分组
-// 里的会话行、以及「最近」聚合列表。按钮每次点击按这个顺序前进一步，跳过不存在的栏。
-const SB_FIND_SECTIONS = ["pinned", "workspace", "recents"]
+// ── 「找到项目」的轮转顺序（最近 → 置顶 → 工作区，与侧栏自上而下的视觉顺序一致）──
+// 同一个会话可以同时出现在三个 section 里：最近聚合列表、置顶项目展开后的内联会话、
+// 以及原生工作区分组里的会话行。按钮每次点击按这个顺序前进一步，跳过不存在的栏。
+const SB_FIND_SECTIONS = ["recents", "pinned", "workspace"]
 const SB_FIND_LABELS = { pinned: "置顶", workspace: "工作区", recents: "最近" }
 
 /** 从 `lastKind` 之后按 SB_FIND_SECTIONS 顺序找下一个可用的栏；没有可用栏时返回 null。 */
@@ -320,7 +375,9 @@ const PINNED_COLLAPSED_KEY = "dsh-science/sidebar/pinned-collapsed"
 const RECENTS_COLLAPSED_KEY = "dsh-science/sidebar/recents-collapsed"
 const WORKSPACES_COLLAPSED_KEY = "dsh-science/sidebar/workspaces-collapsed"
 const PINNED_EXPANDED_KEY = "dsh-science/sidebar/pinned-expanded"
-const RECENTS_LIMIT = 20
+const RECENTS_LIMIT = 50
+// 「最近」默认只展示前 5 条；点一次「展开更多」再展开 5 条（水位不持久化，刷新回到 5 条）。
+const RECENTS_WATERMARK = 5
 const PINNED_SESSION_WATERMARK = 5
 // 「找到项目」定位：高亮时长、等待 React 渲染会话行的上限、以及首屏/列表未就绪时的
 // 重试窗口（毫秒）。刷新页面后立刻点按钮时，会话行要等列表加载才出现，所以失败要重试。
@@ -398,6 +455,15 @@ function applySidebar(ctx) {
     pinnedExpanded: new Set(),
     pinnedWatermark: new Map(),
     pinnedItems: [],
+    // 「最近」的全部候选行（已按最近活跃倒序）与当前可见水位。
+    recentsItems: [],
+    recentsWatermark: RECENTS_WATERMARK,
+    // 0.2.2+：中段滚动容器，以及挂着 wheel 监听的外壳视口（`_scrollArea`）。
+    scrollRegion: null,
+    wheelViewport: null,
+    // 最近一次 sync 认定的侧栏浏览区根节点：MutationObserver 用它做包含性剪枝，
+    // 让主对话区的流式渲染（每秒几十次 childList 变更）完全不进入重同步路径。
+    browserRoot: null,
     sig: "",
     servicesReady: false,
     unsubs: [],
@@ -484,6 +550,56 @@ function applySidebar(ctx) {
     return null
   }
 
+  // DSH 0.2.2+ 的外壳滚动视口（`_scrollArea`）：0.2.2 把「插件 / 自动化任务 / 更多」导航行
+  // 也放进这个视口一起滚，并用 scroll handoff 给「工作区」区块单独分配滚动量。返回 null
+  // 表示还是 0.2.1 的结构（regionArea 自己就是滚动容器），走旧逻辑。
+  const findShellViewport = (region) => {
+    let node = region ? region.parentElement : null
+    for (let depth = 0; depth < 8 && node && node !== document.body; depth += 1, node = node.parentElement) {
+      const cls = typeof node.className === "string" ? node.className : ""
+      if (cls.includes("_scrollArea")) return node
+    }
+    return null
+  }
+
+  // 视口上的 wheel 监听（capture 阶段，先于 shell 的 handoff）：
+  //   · 中段内部的滚轮：只 stopPropagation，让浏览器原生滚动 regionArea；
+  //   · 顶部固定导航行上的滚轮：手动转发给 regionArea（导航不在滚动容器里）。
+  // 不拦的话 shell 的 handoff 会 preventDefault 并把滚动量分给「视口 + 区块」，
+  // 中段收不到滚轮，表现就是「滚不动 / 两种滚动模式」。
+  const onViewportWheel = (event) => {
+    if (state.disposed) return
+    const region = state.scrollRegion
+    if (!region || !region.isConnected) return
+    const target = event.target
+    if (target && typeof target.nodeType === "number" && region.contains(target)) {
+      event.stopPropagation()
+      return
+    }
+    if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
+    const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * region.clientHeight : event.deltaY
+    if (!delta) return
+    event.preventDefault()
+    event.stopPropagation()
+    const max = Math.max(0, region.scrollHeight - region.clientHeight)
+    region.scrollTop = Math.max(0, Math.min(max, region.scrollTop + delta))
+  }
+
+  const unbindViewportWheel = () => {
+    if (state.wheelViewport) state.wheelViewport.removeEventListener("wheel", onViewportWheel, { capture: true })
+    state.wheelViewport = null
+    state.scrollRegion = null
+  }
+
+  const bindViewportWheel = (viewport, region) => {
+    state.scrollRegion = region
+    if (state.wheelViewport === viewport) return
+    unbindViewportWheel()
+    state.scrollRegion = region
+    state.wheelViewport = viewport
+    viewport.addEventListener("wheel", onViewportWheel, { capture: true, passive: false })
+  }
+
   const createSection = (kind) => {
     const el = document.createElement("div")
     el.className = "dshsci-section is-hidden"
@@ -491,8 +607,8 @@ function applySidebar(ctx) {
     return el
   }
 
-  // 置顶/最近是与原生「工作区」平行的两个 section：置顶插在浏览区之前，
-  // 最近插在浏览区之后、侧栏 footer 之前（Codex 的 Pinned / Projects / Recents 顺序）。
+  // 最近/置顶是与原生「工作区」平行的两个 section：最近在最上面，置顶紧随其后，
+  // 原生工作区浏览区在最后（顺序：最近 → 置顶 → 工作区）。
   const ensureSections = (root) => {
     if (!state.pinnedEl) state.pinnedEl = createSection("pinned")
     if (!state.recentsEl) state.recentsEl = createSection("recents")
@@ -505,27 +621,47 @@ function applySidebar(ctx) {
     const region = findRegion(root)
     const wrapper = root.parentElement
     if (!region || !wrapper || wrapper.parentElement !== region) {
-      // 兜底：找不到 regionArea 时把置顶区塞进浏览区顶部（视觉略差但不丢功能）。
+      // 兜底：找不到 regionArea 时把两个注入区塞进浏览区顶部（最近仍在置顶之上）。
       if (state.pinnedEl.parentElement !== root) root.insertBefore(state.pinnedEl, root.firstChild)
-      state.recentsEl.classList.add("is-hidden")
+      if (state.recentsEl.parentElement !== root || state.recentsEl.nextElementSibling !== state.pinnedEl) {
+        root.insertBefore(state.recentsEl, state.pinnedEl)
+      }
+      resetScrollMarkers()
       return true
     }
-    // 置顶 / 工作区 / 最近 都放进 regionArea 这一个滚动容器：置顶在前、最近在后。
+    // 最近 / 置顶 / 工作区 都放进 regionArea 这一个滚动容器：最近在前、置顶次之。
     if (state.pinnedEl.parentElement !== region || state.pinnedEl.nextElementSibling !== wrapper) {
       region.insertBefore(state.pinnedEl, wrapper)
     }
-    if (state.recentsEl.parentElement !== region || state.recentsEl.previousElementSibling !== wrapper) {
-      region.insertBefore(state.recentsEl, wrapper.nextSibling)
+    if (state.recentsEl.parentElement !== region || state.recentsEl.nextElementSibling !== state.pinnedEl) {
+      region.insertBefore(state.recentsEl, state.pinnedEl)
     }
     region.setAttribute("data-dshsci-scroll", "1")
     root.setAttribute("data-dshsci-browser", "1")
+    // 0.2.2+：外壳视口默认会把导航行一起滚走（且和区块各有一个滚动条）。改成固定列，
+    // 让中段 regionArea 成为唯一滚动容器，并拦掉视口上的 handoff wheel 监听。
+    const viewport = findShellViewport(region)
+    if (viewport !== null) {
+      for (const el of document.querySelectorAll("[data-dshsci-viewport]")) if (el !== viewport) el.removeAttribute("data-dshsci-viewport")
+      for (const el of document.querySelectorAll("[data-dshsci-region]")) if (el !== region) el.removeAttribute("data-dshsci-region")
+      viewport.setAttribute("data-dshsci-viewport", "1")
+      region.setAttribute("data-dshsci-region", "1")
+      bindViewportWheel(viewport, region)
+    } else {
+      for (const el of document.querySelectorAll("[data-dshsci-viewport]")) el.removeAttribute("data-dshsci-viewport")
+      for (const el of document.querySelectorAll("[data-dshsci-region]")) el.removeAttribute("data-dshsci-region")
+      unbindViewportWheel()
+    }
     ensureWorkspacesToggle(root)
     return true
   }
 
   const resetScrollMarkers = () => {
-    for (const region of document.querySelectorAll("[data-dshsci-scroll]")) region.removeAttribute("data-dshsci-scroll")
-    for (const root of document.querySelectorAll("[data-dshsci-browser]")) root.removeAttribute("data-dshsci-browser")
+    unbindViewportWheel()
+    for (const el of document.querySelectorAll("[data-dshsci-scroll]")) el.removeAttribute("data-dshsci-scroll")
+    for (const el of document.querySelectorAll("[data-dshsci-browser]")) el.removeAttribute("data-dshsci-browser")
+    for (const el of document.querySelectorAll("[data-dshsci-viewport]")) el.removeAttribute("data-dshsci-viewport")
+    for (const el of document.querySelectorAll("[data-dshsci-region]")) el.removeAttribute("data-dshsci-region")
   }
 
   // 原生「工作区」sectionHeader 没有折叠控件：注入一个与置顶/最近一致的 caret 按钮，
@@ -639,7 +775,8 @@ function applySidebar(ctx) {
       + '<button type="button" class="dshsci-section-head-btn" data-dshsci-act="toggle-section"'
       + ' data-dshsci-section-kind="' + kind + '" aria-expanded="' + (collapsed ? "false" : "true") + '"'
       + ' title="' + (collapsed ? "展开" + label : "收起" + label) + '">'
-      + '<span class="dshsci-section-caret">' + sbIcon("caret") + "</span><span>" + sbEscapeHtml(label) + "</span>"
+      + '<span class="dshsci-section-caret">' + sbIcon("caret") + "</span>"
+      + '<span class="dshsci-section-label">' + sbEscapeHtml(label) + "</span>"
       + "</button>"
       + (count === "" || count === undefined ? "" : '<span class="dshsci-section-count">' + count + "</span>")
       + "</div>"
@@ -705,6 +842,18 @@ function applySidebar(ctx) {
       + "</div>"
   }).join("")
 
+  // 「最近」默认只展示 RECENTS_WATERMARK 条；剩余还有条目时在底部给一个「展开更多」。
+  const recentsBodyHtml = (recents) => {
+    const visible = recents.slice(0, Math.max(RECENTS_WATERMARK, state.recentsWatermark))
+    const hidden = recents.length - visible.length
+    let html = recentsRowsHtml(visible)
+    if (hidden > 0) {
+      html += '<button type="button" class="dshsci-recents-more" data-dshsci-act="recents-more"'
+        + ' title="再展开 ' + Math.min(RECENTS_WATERMARK, hidden) + ' 条">展开更多</button>'
+    }
+    return html
+  }
+
   const renderSections = (pinnedList, recents, recentsTotal) => {
     const pinnedEl = state.pinnedEl
     const recentsEl = state.recentsEl
@@ -723,7 +872,7 @@ function applySidebar(ctx) {
         recentsEl.classList.add("is-hidden")
       } else {
         const html = sectionHeadHtml("recents", "最近", "", state.recentsCollapsed)
-          + '<div class="dshsci-section-body">' + recentsRowsHtml(recents) + "</div>"
+          + '<div class="dshsci-section-body">' + recentsBodyHtml(recents) + "</div>"
         recentsEl.classList.toggle("is-collapsed", state.recentsCollapsed)
         if (recentsEl.innerHTML !== html) recentsEl.innerHTML = html
         recentsEl.classList.remove("is-hidden")
@@ -761,7 +910,10 @@ function applySidebar(ctx) {
           edit.innerHTML = sbIcon("edit")
           actions.insertBefore(edit, actions.lastElementChild)
         }
-        edit.setAttribute("data-dshsci-ws", key.slice(SIDEBAR_ROW_PREFIX.length))
+        // 幂等写入：值没变就不碰 DOM。每次 sync 无条件 setAttribute 会为每个工作区行
+        // 产生一条属性变更，既放大 DOM 变更量又会打断样式共享（流式渲染时每秒数十次）。
+        const wsId = key.slice(SIDEBAR_ROW_PREFIX.length)
+        if (edit.getAttribute("data-dshsci-ws") !== wsId) edit.setAttribute("data-dshsci-ws", wsId)
       }
     }
   }
@@ -770,6 +922,7 @@ function applySidebar(ctx) {
     if (state.disposed) return
     const rows = Array.from(document.querySelectorAll(SIDEBAR_ROW_SEL))
     const root = rows.length > 0 ? findBrowserRoot(rows[0]) : null
+    state.browserRoot = root
     // 侧栏收起为 56px rail / 搜索视图替换列表时没有工作区行：隐藏两个注入区，
     // 等列表恢复后由 MutationObserver 再同步。
     if (!ensureSections(root) || !root) { state.sig = ""; return }
@@ -781,6 +934,8 @@ function applySidebar(ctx) {
     const recentsResult = buildRecents(data, byId)
     const recents = recentsResult.rows
     const recentsTotal = recentsResult.total
+    state.recentsItems = recents
+    if (state.recentsWatermark < RECENTS_WATERMARK) state.recentsWatermark = RECENTS_WATERMARK
     const minute = Math.floor(Date.now() / 60000)
     const sig = JSON.stringify([
       state.pins.map((pin) => pin.workspaceId),
@@ -791,6 +946,7 @@ function applySidebar(ctx) {
       state.pinnedCollapsed,
       state.recentsCollapsed,
       recents.map((item) => [item.id, item.title, item.updatedAt, item.running, item.workspaceTitle]),
+      state.recentsWatermark,
       minute,
     ])
     if (sig !== state.sig) {
@@ -1265,6 +1421,13 @@ function applySidebar(ctx) {
     sync()
   }
 
+  // 「最近」的「展开更多」：每次把可见水位抬高 RECENTS_WATERMARK 条（全部展开后按钮消失）。
+  const expandRecents = () => {
+    state.recentsWatermark = Math.max(RECENTS_WATERMARK, state.recentsWatermark) + RECENTS_WATERMARK
+    state.sig = ""
+    sync()
+  }
+
   const togglePinned = (workspaceId) => {
     if (!workspaceId) return
     if (state.pinnedExpanded.has(workspaceId)) state.pinnedExpanded.delete(workspaceId)
@@ -1427,6 +1590,12 @@ function applySidebar(ctx) {
         changePinnedWatermark(String(actEl.getAttribute("data-dshsci-ws") || ""), 0, act === "pinned-collapse-sessions")
         return
       }
+      if (act === "recents-more") {
+        event.preventDefault()
+        event.stopPropagation()
+        expandRecents()
+        return
+      }
       if (act === "more") {
         event.preventDefault()
         event.stopPropagation()
@@ -1561,23 +1730,45 @@ function applySidebar(ctx) {
     const cls = typeof node.className === "string" ? node.className : ""
     return cls.includes("_listArea") || cls.includes("_sectionHeader")
   }
+  // 侧栏浏览区包含性剪枝：流式 token 只改主对话区，先判 record 是否落在侧栏根内，
+  // 不落在就整条丢弃——每个 token 只付一次 contains()，而不是走完整重同步。
+  const inBrowserRoot = (node, root) => {
+    if (node === root) return true
+    try { return root.contains(node) } catch { return false }
+  }
+  const touchesSidebar = (record) => {
+    const root = state.browserRoot
+    // 还没认出侧栏根（首帧 / 侧栏被整体替换）：保守地按旧规则判定，保证不漏同步。
+    if (!root || !root.isConnected) return true
+    if (inBrowserRoot(record.target, root)) return true
+    if (isRelevantNode(record.target)) return true
+    for (const node of record.addedNodes || []) if (inBrowserRoot(node, root) || isRelevantNode(node)) return true
+    for (const node of record.removedNodes || []) if (isRelevantNode(node)) return true
+    return false
+  }
   const bodyObserver = new MutationObserver((records) => {
     for (const record of records) {
-      if (isRelevantNode(record.target)) return scheduleSync()
-      for (const node of record.addedNodes || []) if (isRelevantNode(node)) return scheduleSync()
-      for (const node of record.removedNodes || []) if (isRelevantNode(node)) return scheduleSync()
+      if (touchesSidebar(record)) { scheduleSync(); return }
     }
   })
   bodyObserver.observe(document.body, { childList: true, subtree: true })
   state.observers.push(bodyObserver)
 
-  state.intervals.push(setInterval(() => {
-    if (state.disposed) return
-    if (!state.servicesReady) {
-      state.servicesReady = bindServices()
-      if (state.servicesReady) scheduleSync()
+  // 服务绑定是一次性事件：就绪立即停表；未就绪时有限次重试（约 60s 后放弃），
+  // 不再常驻 500ms 轮询。
+  let serviceTries = 0
+  const servicesPoll = setInterval(() => {
+    if (state.disposed) { clearInterval(servicesPoll); return }
+    if (state.servicesReady) { clearInterval(servicesPoll); return }
+    state.servicesReady = bindServices()
+    if (state.servicesReady) {
+      clearInterval(servicesPoll)
+      scheduleSync()
+    } else if (++serviceTries >= 120) {
+      clearInterval(servicesPoll)
     }
-  }, 500))
+  }, 500)
+  state.intervals.push(servicesPoll)
 
   // 启动顺序：先拿宿主置顶状态与平台，再首屏同步；宿主不可用时保持空置顶区（不阻塞原生侧栏）。
   sbApi("config")
@@ -1590,7 +1781,7 @@ function applySidebar(ctx) {
   state.servicesReady = bindServices()
   scheduleSync()
 
-  // ── 找到项目：在侧栏定位当前会话（置顶 → 工作区 → 最近 轮转）──────────────
+  // ── 找到项目：在侧栏定位当前会话（最近 → 置顶 → 工作区 轮转）──────────────
   // 同一个会话最多出现在三处：置顶项目展开后的内联会话行、原生工作区分组里的会话行、
   // 「最近」聚合列表。按钮每次点击定位下一处（自动展开对应 section / 工作区分组 /
   // 收起为 rail 的侧栏），滚动到可见位置并播放高亮动画；连续点击即在三栏间轮转。
@@ -1604,6 +1795,19 @@ function applySidebar(ctx) {
     const text = String(value === undefined || value === null ? "" : value)
     if (typeof CSS !== "undefined" && CSS && typeof CSS.escape === "function") return CSS.escape(text)
     return text.replace(/["\\\]]/g, "\\$&")
+  }
+
+  // 行是否真的可见：侧栏 rail / 「搜索会话」视图 / 「工作区」section 折叠时，原生行仍留在
+  // DOM 里但 display:none —— 只按 querySelector 判存在会把滚动条滚到顶部、并返回一个
+  // 「已定位」的假成功（getBoundingClientRect 全 0）。定位一律要求 getClientRects 非空。
+  const findRowVisible = (row) => {
+    if (!row) return false
+    try {
+      if (typeof row.getClientRects === "function") return row.getClientRects().length > 0
+    } catch {
+      /* 退化为「存在即可」 */
+    }
+    return true
   }
 
   const findSessionWorkspace = (sessionId, data) => {
@@ -1758,18 +1962,18 @@ function applySidebar(ctx) {
   const findWorkspaceOccurrence = async (sessionId, data) => {
     const selector = '[data-row-key="session:' + findCssEscape(sessionId) + '"]'
     let row = document.querySelector(selector)
-    if (row) return row
+    if (findRowVisible(row)) return row
     if (state.workspacesCollapsed) {
       state.workspacesCollapsed = false
       try { window.localStorage.setItem(WORKSPACES_COLLAPSED_KEY, "0") } catch { /* ignore */ }
       state.sig = ""
       sync()
       row = document.querySelector(selector)
-      if (row) return row
+      if (findRowVisible(row)) return row
     }
     const expanded = await findEnsureSidebarExpanded()
     row = document.querySelector(selector)
-    if (row) return row
+    if (findRowVisible(row)) return row
     if (!expanded && !document.querySelector(SIDEBAR_ROW_SEL)) return null
     const ws = findSessionWorkspace(sessionId, data)
     if (!ws) return null
@@ -1790,19 +1994,26 @@ function applySidebar(ctx) {
     const deadline = Date.now() + SB_FIND_RENDER_WAIT_MS
     while (Date.now() < deadline) {
       row = document.querySelector(selector)
-      if (row) return row
+      if (findRowVisible(row)) return row
       await findWait(60)
     }
     return null
   }
 
-  // 「最近」出现位置：注入的最近 section 行（默认收起的 section 先展开）。
+  // 「最近」出现位置：注入的最近 section 行（默认收起的 section 先展开；目标在可见水位
+  // 之外时把水位抬到它之后）。
   const findRecentsOccurrence = (sessionId) => {
     if (!state.recentsEl || !state.recentsEl.isConnected) return null
     if (state.recentsEl.classList.contains("is-hidden")) return null
     if (state.recentsCollapsed) {
       state.recentsCollapsed = false
       try { window.localStorage.setItem(RECENTS_COLLAPSED_KEY, "0") } catch { /* ignore */ }
+      state.sig = ""
+      sync()
+    }
+    const index = state.recentsItems.findIndex((entry) => entry.id === sessionId)
+    if (index >= 0 && index >= state.recentsWatermark) {
+      state.recentsWatermark = index + 1
       state.sig = ""
       sync()
     }
@@ -1827,7 +2038,7 @@ function applySidebar(ctx) {
     }
     await findExpandWorkspaceAncestors(data, ws)
     const row = document.querySelector(findWorkspaceRowSelector(ws.workspaceId))
-    if (row === null) return null
+    if (!findRowVisible(row)) return null
     return { row, title: ws.title || "" }
   }
 
@@ -1878,14 +2089,14 @@ function applySidebar(ctx) {
       const kind = SB_FIND_SECTIONS[(start + step) % SB_FIND_SECTIONS.length]
       if (available.indexOf(kind) < 0) continue
       let row = await findOccurrence(kind, id, data)
-      if (!row) continue
+      if (!findRowVisible(row)) continue
       // React 可能在展开后重建行：等两帧再取一次，避免高亮/滚动落在已卸载的节点上。
       await new Promise((resolve) => {
         if (typeof window.requestAnimationFrame === "function") window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))
         else setTimeout(resolve, 32)
       })
       row = await findOccurrence(kind, id, data)
-      if (!row) continue
+      if (!findRowVisible(row)) continue
       findCursor = { sessionId: id, kind }
       findFlash(row)
       findScrollTo(row)
@@ -1896,7 +2107,7 @@ function applySidebar(ctx) {
 
   /**
    * 定位当前会话在侧栏的下一处出现位置：从上次定位的栏之后开始，按
-   * 置顶 → 工作区 → 最近 轮转，跳过不存在/不可达的栏；命中后滚动 + 高亮。
+   * 最近 → 置顶 → 工作区 轮转，跳过不存在/不可达的栏；命中后滚动 + 高亮。
    * 页面刚刷新、列表还在加载时第一轮可能什么都找不到 —— 重试窗口内会自动重试；
    * 仍然找不到会话行时退回定位「所属项目行」（未分组 / 团队子会话 / 超出水位）。
    * @returns {Promise<{ok: boolean, kind?: string, label?: string, error?: string}>}
@@ -1904,7 +2115,7 @@ function applySidebar(ctx) {
   const locateSessionInSidebar = async (sessionId) => {
     const id = String(sessionId === undefined || sessionId === null ? "" : sessionId)
     if (!id) return { ok: false, error: "没有可定位的会话" }
-    if (findBusy) return { ok: false, error: "正在定位…" }
+    if (findBusy) return { ok: false, busy: true, error: "正在定位…" }
     findBusy = true
     try {
       const deadline = Date.now() + SB_FIND_RETRY_WINDOW_MS
@@ -1936,7 +2147,97 @@ function applySidebar(ctx) {
     }
   }
 
-  sbFindSessionApi = { locateNext: locateSessionInSidebar, notify: showToast }
+  // ── 全局搜索：定位「项目行」（原生工作区行）──────────────────────────────
+  // 全局搜索选中一个项目后调用：展开收成 rail 的侧栏 / 清掉「搜索会话」结果视图 /
+  // 展开「工作区」section 与路径祖先分组，滚到该项目行并播放高亮。
+  const findWorkspaceRowOnce = async (workspaceId, data) => {
+    const selector = findWorkspaceRowSelector(workspaceId)
+    let row = document.querySelector(selector)
+    if (findRowVisible(row)) return row
+    // 列表不可见（rail 收起 / 搜索视图 / 「工作区」section 折叠）时原生行仍在 DOM 里但
+    // display:none：先恢复列表，否则 getBoundingClientRect 全 0，滚动与高亮都落在空处。
+    if (!document.querySelector(SIDEBAR_ROW_SEL)) {
+      const expanded = await findEnsureSidebarExpanded()
+      if (!expanded) await findClearSidebarSearch()
+      sync()
+    }
+    if (state.workspacesCollapsed) {
+      state.workspacesCollapsed = false
+      try { window.localStorage.setItem(WORKSPACES_COLLAPSED_KEY, "0") } catch { /* ignore */ }
+      state.sig = ""
+      sync()
+    }
+    row = document.querySelector(selector)
+    if (findRowVisible(row)) return row
+    const list = data && Array.isArray(data.workspaces) ? data.workspaces : []
+    const ws = list.find((item) => item && String(item.workspaceId) === String(workspaceId))
+    if (ws) await findExpandWorkspaceAncestors(data, ws)
+    const deadline = Date.now() + SB_FIND_RENDER_WAIT_MS
+    while (Date.now() < deadline) {
+      row = document.querySelector(selector)
+      if (findRowVisible(row)) return row
+      await findWait(60)
+    }
+    return null
+  }
+
+  /**
+   * 定位一个项目（工作区）在左侧栏的行：页面刚刷新 / 列表还在加载时在重试窗口内重试；
+   * 命中后滚到可见位置并高亮。
+   * @returns {Promise<{ok: boolean, kind?: string, label?: string, error?: string}>}
+   */
+  const locateWorkspaceInSidebar = async (workspaceId) => {
+    const id = String(workspaceId === undefined || workspaceId === null ? "" : workspaceId)
+    if (!id) return { ok: false, error: "没有可定位的项目" }
+    if (findBusy) return { ok: false, busy: true, error: "正在定位…" }
+    findBusy = true
+    try {
+      const deadline = Date.now() + SB_FIND_RETRY_WINDOW_MS
+      let data = readData()
+      let row = await findWorkspaceRowOnce(id, data)
+      let attempts = 1
+      while (!row && Date.now() < deadline) {
+        try { sync() } catch { /* ignore */ }
+        await findWait(180 + Math.min(200, attempts * 40))
+        attempts += 1
+        data = readData()
+        row = await findWorkspaceRowOnce(id, data)
+      }
+      if (!row) {
+        try {
+          window.__dshsciFindDebug = {
+            at: new Date().toISOString(),
+            workspaceId: id,
+            attempts,
+            sidebarRows: document.querySelectorAll(SIDEBAR_ROW_SEL).length,
+            workspacesCollapsed: state.workspacesCollapsed,
+          }
+        } catch { /* 诊断失败不影响主流程 */ }
+        return { ok: false, error: "未在左侧栏找到该项目（已尝试展开侧栏 / 工作区 / 祖先分组）" }
+      }
+      // React 可能在展开后重建行：等两帧再取一次，避免高亮 / 滚动落在已卸载的节点上。
+      await new Promise((resolve) => {
+        if (typeof window.requestAnimationFrame === "function") window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))
+        else setTimeout(resolve, 32)
+      })
+      row = document.querySelector(findWorkspaceRowSelector(id)) || row
+      if (!row.isConnected || !findRowVisible(row)) return { ok: false, error: "项目行已卸载，请重试" }
+      findFlash(row)
+      findScrollTo(row)
+      const ws = (data.workspaces || []).find((item) => item && String(item.workspaceId) === id)
+      return { ok: true, kind: "workspace", label: (ws && ws.title) || id }
+    } finally {
+      findBusy = false
+    }
+  }
+
+  sbFindSessionApi = {
+    locateNext: locateSessionInSidebar,
+    locateWorkspace: locateWorkspaceInSidebar,
+    openSession: openSessionById,
+    pinnedIds: () => state.pins.map((pin) => pin.workspaceId),
+    notify: showToast,
+  }
 
   const cleanup = () => {
     if (state.disposed) return

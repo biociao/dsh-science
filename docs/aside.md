@@ -114,7 +114,7 @@
 
 | 能力 | API / 包 | 说明 |
 |---|---|---|
-| 旁路模型调用 | `ctx.llm.stream({ provider, model, system, messages, maxTokens, reasoningEffort, signal })`（`@deepseek-ai/dsh-llm`） | 与 agent loop 同一条官方通路；chunk 含 `text-delta`，末尾 `finish` |
+| 旁路模型调用 | `ctx.llm.stream({ provider, model, system, messages, maxTokens, reasoningEffort, sessionId, signal })`（`@deepseek-ai/dsh-llm`） | 与 agent loop 同一条官方通路；chunk 含 `text-delta`，末尾 `finish`（**必须检查 `finish.reason`**，失败只在这里报）。`sessionId` 决定 provider 的会话头：pi-ai 只在它存在时写 `x-opencode-session`，opencode-go 缺这个头直接 `HTTP 400 MissingSessionID` |
 | 组装/重放消息 | `BlockAssembler`、`createUserMessage`、`createAssistantMessage`（`@deepseek-ai/dsh-llm`） | 保留 reasoning block 与 `replayState`，否则带 thinking 的路由追问会空回复 |
 | 默认模型 | `ctx.agentDefaultModel.currentSelection()` | 返回 `{ provider, model, reasoningEffort? }`；也可在插件 Config 显式指定轻模型 |
 | 浏览器精确路由 | `ctx.connection.fetch.register({ path, methods, requestBody: 'buffered', fetch })` | 挂在共享 `/api` 上，自动带浏览器认证；`dsh-quick-explain` 的 `/api/quick-explain` 即此 |
@@ -282,7 +282,9 @@
 | L2 | L1 + 最近 N（2–4）轮主会话消息文本（客户端从 chat store 读取后随请求上传） | 3–8k | "我们刚才说的 X 指什么" |
 | L3（可选） | 宿主侧读主会话 `deriveMessages()` 或走 B 档 fork 子代理 | 10k+ | 深度旁支 |
 
-**硬上限**：`maxQuoteChars=4000`、`maxContextChars=4000`、`maxHistoryTurns=12`、`maxAnswerTokens≈1500`、`timeout≈60s`；超限**拒绝**而不是静默截断（对齐 dsh-science 的 provenance 习惯：让用户知道发生了什么）。
+**硬上限**：`maxQuoteChars=4000`、`maxContextChars=4000`、`maxHistoryTurns=12`、`maxAnswerTokens≈8000`、`timeout≈60s`；超限**拒绝**而不是静默截断（对齐 dsh-science 的 provenance 习惯：让用户知道发生了什么）。
+
+> `maxAnswerTokens` 是**思考 + 正文共用**的输出预算（一次 `maxTokens` 传参）。推理模型默认 `reasoningEffort` 偏高时，思考会先吃掉预算：预算过小（旧默认 1600）会出现「思考没想完、正文为空、报 max-tokens 截断」。因此默认提高到 8000；若把 `model` 固定为轻档/非推理模型，可安全调回 1600~2000 以省成本。
 
 ### 4.5 合规性说明（重要，必须写进 PR/README）
 
@@ -328,7 +330,7 @@ export function apply(ctx, config = {}) {
     const assembler = new BlockAssembler()
     for await (const chunk of ctx.llm.stream({
       ...model(), system: systemPrompt(), messages: thread.messages,
-      maxTokens: config.maxTokens ?? 1600, signal: thread.controller.signal,
+      maxTokens: config.maxTokens ?? 8000, signal: thread.controller.signal,
     })) {
       assembler.push(chunk)
       if (chunk.type === 'text-delta') thread.text += chunk.text
@@ -488,8 +490,19 @@ const { childId } = await ctx.subagents.startActivation({
     model: { provider: zai-coding-cn, model: glm-5.3 }
     maxThreadsPerSession: 50
     maxRoundsPerThread: 10
-    maxAnswerTokens: 1600
+    maxAnswerTokens: 8000
     maxConcurrent: 3
+```
+
+> 桌面 profile 的 `cordis.patch.yml` 也可以只覆盖其中一项（同一 id 定向覆盖），但 loader patch 的 `config` 是**整体替换、不深合并**：只写 `config: { maxAnswerTokens: 8000 }` 时，其余项回落到引擎默认值（50 / 10 / 3 / 4000 / 4000 / 120s，与 bundle 行一致，不会退化）。
+
+想省成本可同时把模型钉在低思考档（`reasoningEffort` 只在目标模型声明支持时才转发）：
+
+```yaml
+- id: science-aside
+  config:
+    maxAnswerTokens: 8000
+    model: { provider: deepseek-account, model: deepseek-flash, reasoningEffort: low }
 ```
 
 ### 7.4 GUI 验收清单（待人工）
@@ -537,6 +550,56 @@ v1 首个版本有两个原因，均已修复：
 - 若要「基于完整对话」再增加"带上下文"开关（内部切方案 B 的 fork 子代理，UI 不变）。
 
 ---
+
+### 7.9 常见问题：题外话回复「模型没有返回内容」
+
+v1.4 之前，只要默认模型是 opencode-go 路由，题外话**每一轮**都会在约 1 秒后显示
+「（模型没有返回内容）」。两个缺陷叠加：
+
+1. **请求缺网关会话头。** opencode-go 网关强制要求 `x-opencode-session`；pi-ai 只把
+   `options.sessionId` 写进这个头（`@earendil-works/pi-ai/dist/providers/opencode-headers.js`），
+   而题外话的旁路调用没有 agent loop 的 session，于是没带 `sessionId` → 网关回
+   `HTTP 400 {"type":"MissingSessionID"}`。主对话有 session，所以只有题外话坏。
+   （`deepseek-account` 等路由不需要这个头，所以早期会话里的题外话看起来是好的。）
+2. **失败终态被丢弃。** 这类错误不会抛异常，而是以 `{ type:"finish", reason:{ kind:"error", failure } }`
+   结束流；旧实现只累加 `text-delta`，把 `finish` 整个忽略，于是空文本被报成
+   「模型没有返回内容」，真正的 provider 原因（400 / 鉴权 / 上下文超限…）全丢。
+
+现行实现（`engines/aside.mjs`）：
+
+- 每轮带**线程级伪 sessionId**（`aside:<threadId>`）：满足网关，且同一条题外话的追问
+  共享亲和路由 / prompt cache；它不对应任何 DSH session，`llm/stream` 监听器查不到
+  session 就直通，不会写主会话；
+- 检查 `finish.reason`：`kind:"error"` 时把 `failure.code/message` 作为轮次错误返回
+  （如「模型调用失败（PROVIDER_HTTP_400）：…MissingSessionID…」）；`kind:"max-tokens"`
+  且正文为空时提示提高 `maxAnswerTokens`，并说明思考占了多少字符；
+- `reasoningEffort` 只在目标模型声明支持时才转发（与 model-tier 同策略），避免
+  「模型选择器留着 high、当前是轻档模型」导致 `UNSUPPORTED_REASONING_EFFORT` 硬失败。
+
+排查手法：把同一句话直接用 curl 打到网关，带上/不带 `x-opencode-session` 各试一次，
+即可区分「网关拒绝」与「模型真空回复」。修复后旧线程的 error 轮次不会自动重跑，点
+「继续追问」再问一次即可。
+
+### 7.10 常见问题：追问轮报「模型调用失败（UNKNOWN）：…reading 'replayState'」
+
+**症状**：同一线程首轮正常，点「继续追问」后第二轮立即失败，错误文本是
+`模型调用失败（UNKNOWN）：Cannot read properties of undefined (reading 'replayState')`。
+
+**原因**：`dsh-llm` 的 `LlmRuntime.forAdapter()` 对每条 `role:"assistant"` 的请求消息
+**直接**读 `message.source.replayState`（不做空值保护），因为 `AssistantMessage.source`
+在类型上是必填的。题外话早期实现把历史回答拼成裸对象
+`{role:"assistant", content:[{type:"text",text}]}`，没有 `source`，于是第二轮——
+恰好是第一次把 assistant 历史发给模型的那轮——抛出 TypeError，又被 `finish.reason.kind="error"`
+包成 `UNKNOWN`。首轮没有 assistant 历史，所以看起来「只有追问坏」。
+
+**现行实现**：`buildMessages()` 给每条历史 assistant 消息补
+`source: { kind:"model", provider, model }`，provider/model 取该轮 sidecar 里记录的
+`round.model`（拿不到就退回本轮路由）。**不要**伪造 `replayState`：没有它表示
+「不需要 provider 原生重放」，`validateReplay()` 见 `replayState === undefined` 即返回
+`undefined`，适配器退化为纯文本投影，行为正确。回归用例见 `test/aside.test.mjs` §3
+（按 `forAdapter` 的读法回放一轮追问）。
+
+修复后同样**需要重启宿主**；旧线程里已失败的那轮不会自动重跑，点「继续追问」重发即可。
 
 ## 8. v2 演进：对照 Codex Side chat（P0 已落地）
 

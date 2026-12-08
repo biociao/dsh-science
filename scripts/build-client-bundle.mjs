@@ -28,9 +28,12 @@ const srcDir = path.join(root, "client", "remote-hosts-ui", "src");
 // 拼接顺序：sidebar.js（侧栏增强 applySidebar + 纯函数 sbTest）/ find-session.js
 // （侧栏「找到项目」行动作 applyFindSession + findSessionTest）/ workbench.js / roadmap.js /
 // aside.js（题外话：Turn 便签/选区浮标 + 纯函数 asTest）/ aside-tree.js（左栏树）/
-// aside-panel.js（右侧栏旁支面板 + 会话菜单 + 快捷键），
-// 最后 index.js（主入口，引用以上 apply* 与 sbTest/asTest/findSessionTest）。
-const sources = ["sidebar.js", "find-session.js", "workbench.js", "roadmap.js", "aside.js", "aside-tree.js", "aside-panel.js", "index.js"].map((f) => path.join(srcDir, f));
+// aside-panel.js（右侧栏旁支面板 + 会话菜单 + 快捷键）/
+// global-search.js（全局搜索：⌘⇧K 浮层 + 侧栏行；依赖前面文件的 asMakeStore / asStoreFor /
+// asSummary / asLocateThread / asOpenAsidePanel / sbFindSessionApi / sbRelativeTime）/
+// ngs-model.js（NGS 卡片纯数据模型）+ ngs-card.js（计划/运行卡片视图），
+// 最后 index.js（主入口，引用以上 apply* 与 sbTest/asTest/findSessionTest/gsTest）。
+const sources = ["sidebar.js", "find-session.js", "workbench.js", "roadmap.js", "aside.js", "aside-tree.js", "aside-panel.js", "global-search.js", "ngs-model.js", "ngs-card.js", "index.js"].map((f) => path.join(srcDir, f));
 const outPath = path.join(root, "client", "remote-hosts-ui", "lib", "client.js");
 
 const BUNDLE_ID = "dsh-science";
@@ -55,7 +58,10 @@ function buildBundle(parts) {
   ].join("\n");
 }
 
-const parts = sources.map((p) => readFileSync(p, "utf8").replace(/\n$/, ""));
+// 源文件里的 `export` 在 bundle 的 factory 作用域内是非法语法（所有文件共享同一个
+// 作用域，靠顶层名互相引用）。这里把行首的 `export ` 去掉；没有 export 的老文件不受影响。
+const stripExports = (code) => code.replace(/^export\s+(?=(?:async\s+)?(?:function|const|let|var|class)\b)/gm, "");
+const parts = sources.map((p) => stripExports(readFileSync(p, "utf8")).replace(/\n$/, ""));
 const bundle = buildBundle(parts);
 
 if (process.argv.includes("--check")) {

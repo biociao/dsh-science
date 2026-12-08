@@ -44,7 +44,9 @@ function AsidePanel(props) {
   }, [params.threadId]);
   if (!store) return null;
   const threads = store.threads || [];
-  const selected = threads.find((thread) => thread.id === selectedId) || threads[0];
+  // 指定了 threadId 却找不到（线程被删 / 面板还挂在旧会话上）时不要退回到 threads[0]：
+  // 那会把「别的线程」当成选中项展示。只有完全没指定线程时才默认选第一条。
+  const selected = selectedId ? threads.find((thread) => thread.id === selectedId) : threads[0];
   const activeId = selected ? selected.id : "";
   const latest = selected ? asLatestRound(selected) : undefined;
   const thinking = Boolean(latest && latest.state === "thinking");
@@ -235,7 +237,9 @@ function applyAsidePanel(ctx) {
     const shortcuts = ctx.get("shortcuts");
     if (shortcuts && typeof shortcuts.register === "function") {
       const defaults = {};
-      for (const profile of ["desktop:macos", "desktop:windows", "desktop:linux", "web:macos", "web:windows", "web:linux"]) {
+      // 不声明 web:linux：Web/Linux 的默认键位白名单不含 ⌘⇧S，声明它会让 register()
+      // 在所有平台抛 "Unsupported Web shortcut"（旧版这里带了 web:linux，快捷键其实从未生效）。
+      for (const profile of ["desktop:macos", "desktop:windows", "desktop:linux", "web:macos", "web:windows"]) {
         defaults[profile] = { code: "KeyS", modifiers: ["primary", "shift"] };
       }
       const disposer = shortcuts.register({

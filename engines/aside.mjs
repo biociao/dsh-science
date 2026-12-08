@@ -69,7 +69,10 @@ function resolveConfig(config = {}) {
     stateDir: path.resolve(str(c.storageDir) || defaultStateDir()),
     maxThreads: num(c.maxThreadsPerSession, 50, 1, 500),
     maxRounds: num(c.maxRoundsPerThread, 10, 1, 100),
-    maxAnswerTokens: num(c.maxAnswerTokens, 1600, 64, 32000),
+    // 思考与正文共用同一份 maxTokens（见 runRound 的 maxTokens 传参）。推理模型
+    // 的思考动辄 3k+ token，旧默认 1600 会在思考阶段就被截断、正文为空。默认值按
+    // 「轻量旁路问答」取 8000：仍是便签级回答，但不再被思考预算吃掉。
+    maxAnswerTokens: num(c.maxAnswerTokens, 8000, 64, 32000),
     maxQuoteChars: num(c.maxQuoteChars, MAX_QUOTE, 100, MAX_QUOTE),
     maxContextChars: num(c.maxContextChars, MAX_CONTEXT, 0, MAX_CONTEXT),
     maxQuestionChars: num(c.maxQuestionChars, MAX_QUESTION, 1, MAX_QUESTION),
@@ -359,6 +362,58 @@ function resolveModel(ctx, cfg) {
   return undefined;
 }
 
+// 旁路调用没有 agent loop 的会话身份，但有些网关要求会话头才能路由：pi-ai 只在
+// options.sessionId 存在时才写 x-opencode-session（opencode-go 缺这个头直接
+// HTTP 400 MissingSessionID）。给每轮一个稳定的线程级伪 sessionId —— 既满足网关，
+// 又让同一条题外话的追问共享亲和路由 / prompt cache。
+// 注意：它不对应任何 DSH session，监听 llm/stream 的插件查不到 session 就直通。
+function sideSessionId(threadId) {
+  const id = str(threadId);
+  return `aside:${id.startsWith("aside-") ? id.slice("aside-".length) : id}`;
+}
+
+/**
+ * 只在目标模型确实声明支持该推理等级时才转发 reasoningEffort。
+ * 宿主对不支持等级的选择会以 UNSUPPORTED_REASONING_EFFORT 硬失败（模型档位
+ * 选择器里保留着高档位、但当前模型是轻档时就很容易踩到），失败又会被流吞成
+ * 「模型没有返回内容」。判定失败时保守不转发，与 model-tier 的处理一致。
+ * @param {object} ctx - 插件上下文。
+ * @param {object} cfg - 解析后的配置。
+ * @returns {Promise<{provider:string,model:string,reasoningEffort?:string}|undefined>}
+ */
+async function resolveStreamRoute(ctx, cfg) {
+  const route = resolveModel(ctx, cfg);
+  if (!route || !route.reasoningEffort) return route;
+  try {
+    const info = await ctx.get("llm")?.resolveModelInfo?.(route.provider, route.model);
+    const efforts = info && info.reasoning && info.reasoning.efforts;
+    const ids = Array.isArray(efforts) ? efforts.map((effort) => (effort && typeof effort === "object" ? effort.id : effort)) : [];
+    if (ids.includes(route.reasoningEffort)) return route;
+  } catch {
+    /* 查询失败：保守不转发 */
+  }
+  const { reasoningEffort: _unsupported, ...rest } = route;
+  return rest;
+}
+
+/**
+ * 把流的终态 `finish` 块翻译成可展示的错误。provider 的真实失败（网关 400、
+ * 鉴权、上下文超限…）只出现在这里，旧实现直接丢弃，用户只能看到
+ * 「模型没有返回内容」而无法排查。
+ * @param {object|undefined} chunk - 最后一个 finish 块。
+ * @returns {string} 错误文本；无失败时为空串。
+ */
+function streamFailure(chunk) {
+  if (!chunk || typeof chunk !== "object") return "";
+  // 现行协议：{ type:"finish", reason:{ kind, failure } }；兼容旧形状 { kind, failure }。
+  const reason = chunk.reason && typeof chunk.reason === "object" ? chunk.reason : chunk;
+  if (reason.kind !== "error") return "";
+  const failure = reason.failure && typeof reason.failure === "object" ? reason.failure : {};
+  const message = (str(failure.message) || "模型调用失败").slice(0, 400);
+  const code = str(failure.code);
+  return code ? `模型调用失败（${code}）：${message}` : `模型调用失败：${message}`;
+}
+
 const SYSTEM_PROMPT = [
   "You are a private aside explainer inside a scientific AI assistant.",
   "The user opened a temporary side conversation to understand a fragment of their main conversation.",
@@ -380,14 +435,40 @@ function firstTurnText(quote, context, question) {
   return lines.join("\n");
 }
 
-function buildMessages(thread, round) {
+/**
+ * 组装一轮请求消息。
+ *
+ * 历史里每轮的 assistant 回答都必须带 `source`（`{kind:"model", provider, model}`）：
+ * `dsh-llm` 的 `LlmRuntime.forAdapter()` 对 assistant 消息**直接**读
+ * `message.source.replayState`（不做空值保护），裸 `{role:"assistant", content}` 会在
+ * 追问轮抛 `Cannot read properties of undefined (reading 'replayState')`，并被包成
+ * 「模型调用失败（UNKNOWN）」。首轮没有历史 assistant 消息，所以只有追问轮会坏。
+ * 这里不伪造 replayState：没有它就是「不需要 provider 原生重放」，适配器会退化成
+ * 纯文本投影（`validateReplay` 见 replayState 为 undefined 时返回 undefined）。
+ *
+ * @param {object} thread - 线程（含历史 rounds）。
+ * @param {object} round - 本轮。
+ * @param {{provider?:string,model?:string}} [route] - 本轮解析到的模型路由，用于补 source。
+ * @returns {Array<object>} 请求消息。
+ */
+function buildMessages(thread, round, route) {
   const messages = [];
   const index = thread.rounds.findIndex((r) => r.id === round.id);
   const before = index < 0 ? thread.rounds : thread.rounds.slice(0, index);
   for (const r of before) {
     if (r.state !== "done" || !r.answer) continue;
     messages.push({ role: "user", content: [{ type: "text", text: r.question }] });
-    messages.push({ role: "assistant", content: [{ type: "text", text: r.answer }] });
+    // 用该轮实际产生它的模型；拿不到（旧 sidecar / 路由变更）时退回本轮路由。
+    const produced = r.model && str(r.model.provider) && str(r.model.model) ? r.model : route;
+    messages.push({
+      role: "assistant",
+      content: [{ type: "text", text: r.answer }],
+      source: {
+        kind: "model",
+        provider: str(produced && produced.provider) || "aside",
+        model: str(produced && produced.model) || "aside",
+      },
+    });
   }
   const first = before.length === 0;
   const text = first ? firstTurnText(thread.quote.text, thread.quote.context, round.question) : round.question;
@@ -460,7 +541,7 @@ export function apply(ctx, config = {}) {
     const controller = new AbortController();
     const state = { state: "thinking", text: "", error: undefined, controller, startedAt: Date.now(), sessionId, threadId, skipPersist: false };
     inflight.set(roundId, state);
-    const route = resolveModel(ctx, cfg);
+    let route = resolveModel(ctx, cfg);
     const llm = ctx.get("llm");
     const finish = async (next) => {
       const finalState = next.state;
@@ -493,8 +574,11 @@ export function apply(ctx, config = {}) {
     };
 
     let timedOut = false;
+    let finishChunk;
+    let reasoningChars = 0;
     try {
       if (!llm || typeof llm.stream !== "function") throw sciErr("aside/llm-unavailable", "LLM 服务不可用");
+      route = await resolveStreamRoute(ctx, cfg);
       if (!route) throw sciErr("aside/model-unavailable", "没有可用模型：请在 science-aside 配置 model 或设置默认模型");
       await semaphore.acquire(controller.signal);
       try {
@@ -508,9 +592,14 @@ export function apply(ctx, config = {}) {
             messages,
             maxTokens: cfg.maxAnswerTokens,
             temperature: 0.3,
+            // 网关侧会话身份（见 sideSessionId）：缺它时 opencode-go 直接 400。
+            sessionId: sideSessionId(threadId),
             signal: controller.signal,
           })) {
-            if (chunk && chunk.type === "text-delta" && typeof chunk.text === "string") state.text += chunk.text;
+            if (!chunk) continue;
+            if (chunk.type === "text-delta" && typeof chunk.text === "string") state.text += chunk.text;
+            else if (chunk.type === "reasoning-delta" && typeof chunk.text === "string") reasoningChars += chunk.text.length;
+            else if (chunk.type === "finish") finishChunk = chunk;
           }
         })();
         await Promise.race([
@@ -533,8 +622,22 @@ export function apply(ctx, config = {}) {
         return;
       }
       const text = state.text.trim();
+      const failure = streamFailure(finishChunk);
+      if (failure) {
+        // 有失败就把 provider 的真实原因交给用户；已流出的部分文本一并保留。
+        await finish({ state: "error", text, error: failure });
+        return;
+      }
       if (!text) {
-        await finish({ state: "error", text: "", error: "模型没有返回内容" });
+        const truncated = Boolean(finishChunk && finishChunk.reason && finishChunk.reason.kind === "max-tokens");
+        const budget = reasoningChars > 0
+          ? `；${reasoningChars} 字符思考已占满 ${cfg.maxAnswerTokens} token 预算（可提高 science-aside.maxAnswerTokens）`
+          : "";
+        await finish({
+          state: "error",
+          text: "",
+          error: truncated ? `回答被 maxTokens=${cfg.maxAnswerTokens} 截断${budget}` : "模型没有返回内容",
+        });
         return;
       }
       await finish({ state: "done", text });
@@ -545,7 +648,8 @@ export function apply(ctx, config = {}) {
   }
 
   function startRound(sessionId, thread, round) {
-    void runRound(sessionId, thread.id, round.id, buildMessages(thread, round));
+    // 带上本轮路由，让历史 assistant 消息拿到可用的 source（见 buildMessages）。
+    void runRound(sessionId, thread.id, round.id, buildMessages(thread, round, resolveModel(ctx, cfg)));
   }
 
   // ── 方法实现 ────────────────────────────────────────────────────────────
@@ -781,5 +885,8 @@ export const _test = {
   firstTurnText,
   resolveConfig,
   methodOf,
+  sideSessionId,
+  resolveStreamRoute,
+  streamFailure,
   SYSTEM_PROMPT,
 };

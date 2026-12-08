@@ -3,7 +3,7 @@
 // 场景：左侧栏很长时，当前会话可能被滚到视野之外；用户想「找回」它。
 // 点击按钮后由 sidebar.js 的 sbFindSessionApi 在侧栏定位当前会话的出现位置：
 //
-//   置顶（项目已置顶且会话可见时）→ 工作区 → 最近
+//   最近 → 置顶（项目已置顶且会话可见时）→ 工作区
 //
 // 每次点击前进一栏（自动展开置顶 section / 祖先与所属工作区分组 / 收起为 rail 的侧栏 /
 // 清掉搜索 query），把目标行滚到侧栏中段中央并播放高亮脉冲；连续点击即在三栏之间轮转。
@@ -33,7 +33,7 @@ const FIND_NAV_CSS = `
 const FIND_NAV_LIST_SEL = '[class*="_panelList"]'
 const FIND_NAV_CLASS = "dshsci-find-nav"
 const FIND_NAV_LABEL = "找到项目"
-const FIND_NAV_HINT = "在左侧栏定位当前会话：置顶 → 工作区 → 最近（连续点击轮转）"
+const FIND_NAV_HINT = "在左侧栏定位当前会话：最近 → 置顶 → 工作区（连续点击轮转）"
 
 // 注入后的行与状态：模块级持有，插件卸载时移除（client-modules 也会随 effect 清理）。
 let findNavEl = null
@@ -154,13 +154,64 @@ async function findNavRun() {
   }
 }
 
-/** 把按钮挂到 panelList 末尾（「更多」正下方）。找不到容器（侧栏未渲染）时返回 false。 */
+// 「找到项目」下方追加的其它行动作（如「全局搜索」）：[{ id, build(): HTMLElement, el? }]。
+// 由 findNavMount 与「找到项目」行一起挂到 panelList 末尾，顺序 = 注册顺序。
+const findNavExtras = []
+
+/**
+ * 追加一行到「找到项目」下方（同一处 panelList 注入，复用同一套行样式）。
+ * @param {{id: string, build: () => HTMLElement}} extra
+ * @returns {() => void} 移除该行的清理函数
+ */
+function findNavRegisterExtra(extra) {
+  if (!extra || typeof extra.build !== "function") return () => {}
+  // 同 id 重复注册（插件被重复 apply 而旧行未清理）时替换旧行，避免出现两行一样的入口。
+  const existing = extra.id ? findNavExtras.findIndex((item) => item.id === extra.id) : -1
+  if (existing >= 0) {
+    const old = findNavExtras[existing]
+    findNavExtras.splice(existing, 1)
+    if (old.el) {
+      old.el.remove()
+      old.el = null
+    }
+  }
+  findNavExtras.push(extra)
+  findNavMount()
+  return () => {
+    const at = findNavExtras.indexOf(extra)
+    if (at >= 0) findNavExtras.splice(at, 1)
+    if (extra.el) {
+      extra.el.remove()
+      extra.el = null
+    }
+  }
+}
+
+/** 把按钮挂到 panelList 末尾（「更多」正下方），再按注册顺序挂追加行。找不到容器（侧栏未渲染）时返回 false。 */
 function findNavMount() {
   if (typeof document === "undefined") return false
   const list = document.querySelector(FIND_NAV_LIST_SEL)
   if (list === null) return false
   if (findNavEl === null) findNavEl = findNavBuild()
-  if (findNavEl.parentElement !== list || list.lastElementChild !== findNavEl) list.appendChild(findNavEl)
+  const extras = []
+  for (const extra of findNavExtras) {
+    try {
+      extras.push(extra.el || (extra.el = extra.build()))
+    } catch {
+      /* 坏掉的追加行跳过，不能连带「找到项目」行挂不上 */
+    }
+  }
+  // 期望的尾部顺序：…原生行 → 找到项目 → 追加行（按注册顺序）。先保证「找到项目」后面
+  // 没有原生行插进来、且紧跟第一行追加行；再逐行校正追加行。位置都正确时不产生任何 DOM
+  // 变更 —— 否则注入节点自己的变更会反复触发 MutationObserver（observer → mount → 变更 → …）。
+  const tail = extras.length ? extras[extras.length - 1] : findNavEl
+  const tailOk = findNavEl.nextElementSibling === (extras[0] || null) && list.lastElementChild === tail
+  if (findNavEl.parentElement !== list || !tailOk) list.appendChild(findNavEl)
+  let prev = findNavEl
+  for (const el of extras) {
+    if (el.parentElement !== list || el.previousElementSibling !== prev) list.insertBefore(el, prev.nextElementSibling)
+    prev = el
+  }
   return true
 }
 
@@ -202,4 +253,8 @@ const findSessionTest = {
   label: FIND_NAV_LABEL,
   hook: "find-session",
   pickSessionId: fsPickSessionId,
+  // 追加行（「全局搜索」）的挂载契约：mount 必须幂等（位置正确时零 DOM 变更），
+  // 否则注入节点自己的变更会反复触发 MutationObserver。
+  findNavMount,
+  findNavRegisterExtra,
 }

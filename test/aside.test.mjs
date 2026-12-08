@@ -71,6 +71,16 @@ function fakeStream(chunks = ["批次效应是不同批次引入的系统偏差�
   };
 }
 
+async function waitDone(app, roundId) {
+  let polled = { state: "thinking" };
+  for (let i = 0; i < 300; i += 1) {
+    polled = app.handlers.poll({ roundId });
+    if (polled.state !== "thinking") return polled;
+    await sleep(10);
+  }
+  return polled;
+}
+
 function callRoute(route, method, body, headers = {}) {
   return new Promise((resolve, reject) => {
     const req = new EventEmitter();
@@ -112,7 +122,7 @@ async function main() {
     ok("name = science-aside", name === "science-aside");
     ok("inject 含 webServer", Array.isArray(inject) && inject.includes("webServer"));
     const defaults = _test.resolveConfig({});
-    ok("默认配置：50 线程 / 10 轮 / 1600 tokens", defaults.maxThreads === 50 && defaults.maxRounds === 10 && defaults.maxAnswerTokens === 1600);
+    ok("默认配置：50 线程 / 10 轮 / 8000 tokens", defaults.maxThreads === 50 && defaults.maxRounds === 10 && defaults.maxAnswerTokens === 8000);
     ok("默认 sidecar 目录在 $DSH_HOME/dsh-science/aside", defaults.stateDir === path.join(home, "dsh-science", "aside"), defaults.stateDir);
 
     const { ctx, routes } = createCtx(fakeStream());
@@ -155,6 +165,50 @@ async function main() {
     ok("追问轮完成", askedPoll.state === "done" && askedPoll.text.length > 0);
     const afterAsk = await app.handlers.list({ sessionId: sessionA });
     ok("线程共 2 轮", afterAsk.threads[0].rounds.length === 2);
+
+    // 追问轮必须给历史 assistant 消息补 source：dsh-llm 的 LlmRuntime.forAdapter()
+    // 对 assistant 消息直接读 message.source.replayState（不做空值保护），裸
+    // {role:"assistant", content} 会抛 TypeError 并被包成「模型调用失败（UNKNOWN）」。
+    // 首轮没有历史 assistant，所以只有追问轮会坏 —— 这里按 forAdapter 的读法回放一遍。
+    const seenRequests = [];
+    const recCtx = createCtx(async function* recording(options) {
+      seenRequests.push(options);
+      yield { type: "text-delta", text: "回放" };
+      yield { type: "finish", kind: "stop" };
+    });
+    const recApp = apply(recCtx.ctx, {});
+    const recSession = "session-aside-source";
+    const recCreated = await recApp.handlers.create({
+      sessionId: recSession,
+      anchor: { turn: "1" },
+      quote: { text: "PPO" },
+      question: "什么是 PPO",
+    });
+    await waitDone(recApp, recCreated.roundId);
+    const recAsked = await recApp.handlers.ask({ sessionId: recSession, threadId: recCreated.thread.id, question: "RLHF 又是什么概念" });
+    await waitDone(recApp, recAsked.roundId);
+    const askMessages = (seenRequests[1] || {}).messages || [];
+    const assistantMessages = askMessages.filter((m) => m.role === "assistant");
+    let sourceCrash = null;
+    try {
+      for (const message of assistantMessages) if (message.source.replayState === undefined) continue;
+    } catch (error) {
+      sourceCrash = error;
+    }
+    ok(
+      "追问轮 assistant 消息带 source（forAdapter 读 source.replayState 不崩）",
+      assistantMessages.length === 1 && !sourceCrash,
+      sourceCrash ? String(sourceCrash) : `${assistantMessages.length} 条 assistant`,
+    );
+    ok(
+      "assistant.source 为 model + provider/model",
+      assistantMessages.length === 1 &&
+        assistantMessages[0].source?.kind === "model" &&
+        assistantMessages[0].source.provider === "test-provider" &&
+        assistantMessages[0].source.model === "test-model",
+      JSON.stringify(assistantMessages[0]?.source),
+    );
+    ok("assistant 不伪造 replayState（走纯文本投影）", assistantMessages.every((m) => m.source && !("replayState" in m.source)));
     const updated = await app.handlers.update({ sessionId: sessionA, threadId: created.thread.id, anchorSeq: 128 });
     ok("update 回填 anchorSeq", updated.thread.anchor.seq === 128);
     let limitError = null;
@@ -272,6 +326,118 @@ async function main() {
     slowApp.dispose();
     await sleep(30);
     ok("dispose 后 inflight 被中止（后续 poll 不返回 thinking）", streamAborted || slowApp.handlers.poll({ roundId: slow.roundId }).state !== "thinking");
+
+    console.log("\n== 8b. 旁路调用：网关会话头 + finish 失败可见 ==");
+    // 1) 每轮都带 sessionId：pi-ai 只在 options.sessionId 存在时写 x-opencode-session，
+    //    opencode-go 缺这个头会直接 HTTP 400 MissingSessionID（题外话曾因此全部空回答）。
+    const seenSessionIds = [];
+    const headedCtx = createCtx(async function* headed(options) {
+      seenSessionIds.push(options?.sessionId);
+      yield { type: "text-delta", text: "ok" };
+      yield { type: "finish", reason: { kind: "stop" } };
+    });
+    const headedApp = apply(headedCtx.ctx, {});
+    const headedThread = await headedApp.handlers.create({
+      sessionId: "session-aside-headed",
+      anchor: { turn: "1" },
+      quote: { text: "argmax" },
+      question: "argmax 口径是什么？",
+    });
+    await waitDone(headedApp, headedThread.roundId);
+    const headedAsk = await headedApp.handlers.ask({
+      sessionId: "session-aside-headed",
+      threadId: headedThread.thread.id,
+      question: "再解释一下",
+    });
+    await waitDone(headedApp, headedAsk.roundId);
+    ok(
+      "llm.stream 每轮都带非空 sessionId",
+      seenSessionIds.length === 2 && seenSessionIds.every((id) => typeof id === "string" && id.length > 0),
+      JSON.stringify(seenSessionIds),
+    );
+    ok("同一线程的追问复用同一伪 sessionId", seenSessionIds[0] === seenSessionIds[1]);
+    ok("伪 sessionId 不冒用主对话 sessionId", seenSessionIds[0] !== "session-aside-headed");
+
+    // 2) finish.reason.kind = "error" 必须把 provider 的真实原因透出，而不是「模型没有返回内容」。
+    const failingCtx = createCtx(async function* failing() {
+      yield {
+        type: "finish",
+        reason: {
+          kind: "error",
+          failure: { code: "PROVIDER_HTTP_400", message: "MissingSessionID: request is missing x-opencode-session" },
+        },
+      };
+    });
+    const failingApp = apply(failingCtx.ctx, {});
+    const failingThread = await failingApp.handlers.create({
+      sessionId: "session-aside-failure",
+      anchor: { turn: "1" },
+      quote: { text: "x" },
+      question: "q",
+    });
+    const failedPoll = await waitDone(failingApp, failingThread.roundId);
+    ok(
+      "finish error → state=error 且带真实原因",
+      failedPoll.state === "error" && failedPoll.error.includes("PROVIDER_HTTP_400") && failedPoll.error.includes("MissingSessionID"),
+      String(failedPoll.error),
+    );
+    ok("不再显示误导性的「模型没有返回内容」", !failedPoll.error.includes("模型没有返回内容"));
+
+    // 3) 只有思考、被 max-tokens 截断时要提示 token 预算，而不是笼统空回答。
+    const truncCtx = createCtx(async function* truncating() {
+      yield { type: "reasoning-delta", text: "思考".repeat(20) };
+      yield { type: "finish", reason: { kind: "max-tokens" } };
+    });
+    const truncApp = apply(truncCtx.ctx, { maxAnswerTokens: 256 });
+    const truncThread = await truncApp.handlers.create({
+      sessionId: "session-aside-trunc",
+      anchor: { turn: "1" },
+      quote: { text: "x" },
+      question: "q",
+    });
+    const truncPoll = await waitDone(truncApp, truncThread.roundId);
+    ok(
+      "max-tokens 截断 → 提示 maxAnswerTokens 预算",
+      truncPoll.state === "error" && truncPoll.error.includes("maxTokens=256") && truncPoll.error.includes("思考已占满"),
+      String(truncPoll.error),
+    );
+
+    // 4) 选择器里的推理等级只在目标模型声明支持时才转发（否则宿主 UNSUPPORTED_REASONING_EFFORT 硬失败）。
+    const effortCtx = createCtx(async function* effort(options) {
+      yield { type: "text-delta", text: `effort=${options?.reasoningEffort ?? "none"}` };
+      yield { type: "finish", reason: { kind: "stop" } };
+    });
+    const plainLlm = effortCtx.ctx.get("llm");
+    effortCtx.ctx.get = (service) => (service === "llm" ? plainLlm : service === "agentDefaultModel" ? { currentSelection: () => ({ provider: "p", model: "m", reasoningEffort: "high" }) } : service === "webServer" ? undefined : undefined);
+    const unsupportedApp = apply(effortCtx.ctx, { model: { provider: "p", model: "m", reasoningEffort: "high" } });
+    const unsupportedThread = await unsupportedApp.handlers.create({
+      sessionId: "session-aside-effort-a",
+      anchor: { turn: "1" },
+      quote: { text: "x" },
+      question: "q",
+    });
+    const unsupportedPoll = await waitDone(unsupportedApp, unsupportedThread.roundId);
+    ok("模型未声明支持 → 丢弃 reasoningEffort", unsupportedPoll.state === "done" && unsupportedPoll.text === "effort=none", String(unsupportedPoll.text));
+
+    const supportingCtx = createCtx(async function* supporting(options) {
+      yield { type: "text-delta", text: `effort=${options?.reasoningEffort ?? "none"}` };
+      yield { type: "finish", reason: { kind: "stop" } };
+    });
+    const supportingLlm = {
+      stream: supportingCtx.ctx.get("llm").stream,
+      resolveModelInfo: async () => ({ reasoning: { efforts: [{ id: "low" }, { id: "high" }] } }),
+    };
+    supportingCtx.ctx.get = (service) => (service === "llm" ? supportingLlm : service === "webServer" ? undefined : undefined);
+    const supportedApp = apply(supportingCtx.ctx, { model: { provider: "p", model: "m", reasoningEffort: "high" } });
+    const supportedThread = await supportedApp.handlers.create({
+      sessionId: "session-aside-effort-b",
+      anchor: { turn: "1" },
+      quote: { text: "x" },
+      question: "q",
+    });
+    const supportedPoll = await waitDone(supportedApp, supportedThread.roundId);
+    ok("模型声明支持 → 原样转发 reasoningEffort", supportedPoll.state === "done" && supportedPoll.text === "effort=high", String(supportedPoll.text));
+
   } finally {
     if (previousHome === undefined) delete process.env.DSH_HOME;
     else process.env.DSH_HOME = previousHome;

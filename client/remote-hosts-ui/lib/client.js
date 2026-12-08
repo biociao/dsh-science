@@ -32,16 +32,21 @@ window.__ModuleLoader__.load({
 const SIDEBAR_CSS = `
 .dshsci-section{flex:none;display:flex;flex-direction:column;min-width:0;margin:2px 0 0}
 .dshsci-section.is-hidden{display:none}
-.dshsci-section-head{display:flex;align-items:center;gap:4px;height:36px;padding:0 4px;color:var(--dsw-alias-label-tertiary);font-size:14px;line-height:20px;font-weight:400;user-select:none}
+/* 起始内缩跟随宿主 sectionHeader 的 --dsh-sidebar-row-padding（0.2.1 起为 12px，等于
+   「行内缩 9px + 3px paint inset」），这样注入的 caret / 标题与原生「工作区」标题在
+   同一 x，也能对齐原生项目行/会话行的 16px 图标列；旧宿主没有该变量时退回 4px。 */
+.dshsci-section-head{display:flex;align-items:center;gap:4px;height:36px;padding:0 4px;padding-left:var(--dsh-sidebar-row-padding,4px);color:var(--dsw-alias-label-tertiary);font-size:14px;line-height:20px;font-weight:400;user-select:none}
 .dshsci-section-head-btn{display:inline-flex;align-items:center;gap:4px;border:0;background:0 0;color:inherit;font:inherit;font-weight:inherit;cursor:pointer;padding:0;border-radius:4px}
 .dshsci-section-head-btn:focus-visible{outline:1px solid var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));outline-offset:2px}
+/* 与原生 .sectionLabel 同步的 1px 光学左移，让两段标题的正文墨迹落在同一 x。 */
+.dshsci-section-label{position:relative;left:-1px}
 .dshsci-section-caret{display:inline-flex;transition:transform .12s ease;transform:rotate(90deg);opacity:.85}
 .dshsci-section.is-collapsed .dshsci-section-caret{transform:rotate(0deg)}
 .dshsci-section-count{margin-inline-start:auto;font-size:11px;font-variant-numeric:tabular-nums;opacity:.9}
 .dshsci-section-body{display:flex;flex-direction:column;gap:1px;min-width:0}
 .dshsci-section.is-collapsed .dshsci-section-body{display:none}
-.dshsci-section-empty{padding:2px 8px 8px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
-.dshsci-recent-row{position:relative;display:flex;align-items:center;gap:6px;height:28px;min-width:0;padding:0 6px;border-radius:var(--dsw-radius-md,8px);cursor:pointer;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;user-select:none}
+.dshsci-section-empty{padding:2px 8px 8px;padding-left:var(--dsh-sidebar-row-padding,8px);font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
+.dshsci-recent-row{position:relative;display:flex;align-items:center;gap:6px;height:28px;min-width:0;padding:0 6px;padding-left:var(--dsh-sidebar-row-padding,6px);border-radius:var(--dsw-radius-md,8px);cursor:pointer;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;user-select:none}
 .dshsci-recent-row:hover,.dshsci-recent-row:focus-visible{background:var(--dsw-alias-interactive-bg-hover);outline:none}
 .dshsci-recent-ico{display:inline-flex;flex:none;width:16px;height:16px;align-items:center;justify-content:center;color:var(--dsw-alias-label-tertiary)}
 .dshsci-recent-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -53,20 +58,67 @@ const SIDEBAR_CSS = `
    避免展开大量会话时把「工作区 / 最近」挤掉。overflow 必须 !important：原生
    regionArea 的 overflow:hidden 与属性选择器同权重且加载更晚，不加 !important
    会被覆盖成 hidden（内容被裁切、鼠标滚轮无法滚动）。 */
-[data-dshsci-scroll="1"]{overflow-y:auto!important;overflow-x:hidden!important;min-height:0}
+[data-dshsci-scroll="1"]{overflow-y:auto!important;overflow-x:hidden!important;min-height:0;scroll-padding-top:108px}
 [data-dshsci-scroll="1"] > div:not([data-dshsci-section]){flex:0 0 auto;min-height:0}
-[data-dshsci-scroll="1"] [data-dshsci-browser="1"]{flex:0 0 auto;height:auto;min-height:0;overflow:visible}
-[data-dshsci-scroll="1"] [data-dshsci-browser="1"] > [class*="_listArea"]{flex:0 0 auto;min-height:0;overflow:visible}
+[data-dshsci-scroll="1"] [data-dshsci-browser="1"]{flex:0 0 auto;height:auto;min-height:0;max-height:none!important;overflow:visible}
+[data-dshsci-scroll="1"] [data-dshsci-browser="1"] > [class*="_listArea"]{flex:0 0 auto;min-height:0;overflow:visible!important;overflow-y:visible!important}
 [data-dshsci-scroll="1"] [class*="_treeBody"]{flex:0 0 auto;min-height:0;height:auto}
 [data-dshsci-scroll="1"] [class*="_list"]{flex:0 0 auto!important;height:auto!important;max-height:none!important;overflow:visible!important;padding-bottom:8px}
 [data-dshsci-scroll="1"] [class*="_fade"]{display:none}
 [data-dshsci-scroll="1"] .dshsci-section-body{overflow:visible;max-height:none}
+/* ── DSH 0.2.2+：外壳视口（scrollArea）也会滚动，页面上出现「两种滚动模式」 ──────
+   0.2.2 把「插件 / 自动化任务 / 更多」导航行也放进了外壳自己的滚动视口，并给「工作区」
+   区块单独绑定滚动（scroll handoff）。结果是：向下滚时导航先被滚走（插件…整块消失），
+   同时外壳视口和区块列表各有一个滚动条。这里把外壳视口改成**不滚动的固定列**：
+   导航行留在顶部，只有中段 regionArea 滚动 —— 导航与「置顶」标题都不动，
+   「工作区 / 最近」标题按 top:0 / 36px 分组吸顶（滚动到置顶下方就停住）。
+   · 视口原来的 grid 三列（4px / 1fr / padding-2px）与左右负 margin 用 padding 还原，
+     注入行与原生行横向对齐不变；:before/:after 两个网格占位在 flex 下自然为 0 高。
+   · 视口上的 wheel 监听由 JS 在 capture 阶段拦掉（外壳的 handoff 会 preventDefault
+     并把滚动量分给「视口 + 区块」，中段收不到滚轮），见 applySidebar 里的 onViewportWheel。 */
+[data-dshsci-viewport="1"]{display:flex!important;flex-direction:column!important;overflow:hidden!important;padding-left:4px!important;padding-right:calc(var(--dsh-sidebar-inline-padding,8px) - 2px)!important}
+[data-dshsci-viewport="1"] > [class*="_panelList"]{flex:0 0 auto!important}
+[data-dshsci-viewport="1"] > [data-dshsci-region="1"]{flex:1 1 auto!important;min-height:0!important}
+/* 「工作区」区块的根节点用 display:contents 退掉自己的盒子：这样原生「工作区」标题的
+   sticky 包含块从「这一小段工作区」扩到整个中段 —— 否则工作区一折叠（只剩 36px 标题）或
+   滚过工作区内容后，标题就跟着滚出/被「最近」标题顶掉，表现为「工作区消失」。
+   0.2.1 的根节点带 padding-right，退掉盒子会改宽度，所以只在 0.2.2 视口模式启用。 */
+[data-dshsci-viewport="1"] [data-dshsci-browser="1"]{display:contents!important}
+/* 0.2.2 视口模式下三行标题都常驻（最近 0 / 置顶 36 / 工作区 72），所以滚动内边距按三行算。 */
+[data-dshsci-viewport="1"] [data-dshsci-scroll="1"]{scroll-padding-top:108px}
+/* ── 标题常驻（吸顶）：上下滚动中段时只让项目 / 会话列表滚 ─────────────────────
+   自上而下三行标题各自钉在自己的位置：「最近」钉在滚动区顶部（0px）、「置顶」钉在 36px、
+   原生「工作区」钉在 72px，并且**都一直留在那里**（不随内容滚走、互不顶掉）。三行标题都铺
+   不透明底色，列表从标题底下滚过去。
+   · 注入的两个 section 用 display:contents 退掉自己的盒子 —— 这样 sticky 的包含块变成整个
+     regionArea；否则标题只在「自己那一小段」内生效，一滚出该段就跟着消失。
+   · 原生「工作区」标题自带 margin-top:2px，吸顶时归零，避免和上一行标题之间露出 2px 缝。
+   · 背景必须**不透明**：滚动内容会从标题底下穿过，半透明/backdrop-filter 会让文字透出来，
+     而且 backdrop-filter 在滚动容器里还可能把虚化区域画到标题框外（表现为整片发灰）。
+     侧栏非 macOS 时是实色 --dsw-specific-sidebar-fill，标题用同色即完全贴合；macOS 侧栏
+     由系统毛玻璃材质着色（外观随壁纸变），用不透明的 --dsw-alias-bg-layer-3 近似该材质色
+     （深色主题 #353638，浅色主题 #fff），标题行与侧栏底色基本一致、且完全挡住下面的列表。
+   · 侧栏收起为 rail / 进入搜索视图时 resetScrollMarkers 会摘掉 data-dshsci-scroll，
+     这些规则随之失效，恢复原生滚动行为。 */
+[data-dshsci-scroll="1"] [data-dshsci-section="pinned"]:not(.is-hidden),
+[data-dshsci-scroll="1"] [data-dshsci-section="recents"]:not(.is-hidden){display:contents}
+[data-dshsci-scroll="1"] [data-dshsci-section="pinned"] > *,
+[data-dshsci-scroll="1"] [data-dshsci-section="recents"] > *{flex:0 0 auto;min-height:0}
+[data-dshsci-scroll="1"] [data-dshsci-section="pinned"] > .dshsci-section-head,
+[data-dshsci-scroll="1"] [data-dshsci-section="recents"] > .dshsci-section-head,
+[data-dshsci-scroll="1"] [data-dshsci-browser="1"] > [class*="_sectionHeader"]{position:sticky;top:72px;z-index:4;border-radius:0;background:var(--dsw-specific-sidebar-fill,var(--dsw-alias-bg-base,#1b1b1c))}
+[data-dshsci-scroll="1"] [data-dshsci-browser="1"] > [class*="_sectionHeader"]{margin-top:0}
+[data-dshsci-scroll="1"] [data-dshsci-section="pinned"] > .dshsci-section-head{top:36px;z-index:5}
+[data-dshsci-scroll="1"] [data-dshsci-section="recents"] > .dshsci-section-head{top:0;z-index:6}
+[data-platform=darwin] [data-dshsci-scroll="1"] [data-dshsci-section="pinned"] > .dshsci-section-head,
+[data-platform=darwin] [data-dshsci-scroll="1"] [data-dshsci-section="recents"] > .dshsci-section-head,
+[data-platform=darwin] [data-dshsci-scroll="1"] [data-dshsci-browser="1"] > [class*="_sectionHeader"]{background:var(--dsw-alias-bg-layer-3,#353638)}
 [data-dshsci-workspaces="collapsed"] .dshsci-workspaces-toggle .dshsci-section-caret{transform:rotate(0deg)}
 [data-dshsci-workspaces="collapsed"] > [class*="_listArea"]{display:none!important}
 [data-dshsci-workspaces="collapsed"] [class*="_sectionHeader"]{justify-content:flex-start}
 [data-dshsci-workspaces="collapsed"] [class*="_sectionHeader"] [class*="_searchSlot"],
 [data-dshsci-workspaces="collapsed"] [class*="_sectionHeader"] [class*="_headerActions"]{display:none!important}
-.dshsci-pinned-row{position:relative;display:flex;align-items:center;gap:6px;height:34px;min-width:0;padding:0 8px;border-radius:var(--dsw-radius-md,8px);cursor:pointer;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;user-select:none}
+.dshsci-pinned-row{position:relative;display:flex;align-items:center;gap:6px;height:34px;min-width:0;padding:0 8px;padding-left:var(--dsh-sidebar-row-padding,8px);border-radius:var(--dsw-radius-md,8px);cursor:pointer;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;user-select:none}
 .dshsci-pinned-row:hover,.dshsci-pinned-row:focus-visible{background:var(--dsw-alias-interactive-bg-hover);outline:none}
 .dshsci-pin-ico{display:inline-flex;flex:none;width:16px;height:16px;align-items:center;justify-content:center;color:var(--dsw-alias-label-tertiary)}
 .dshsci-pinned-row .dshsci-pinned-caret{display:none}
@@ -109,13 +161,16 @@ const SIDEBAR_CSS = `
 .dshsci-pinned-caret:focus-visible{outline:1px solid var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));outline-offset:2px}
 .dshsci-pinned-caret .dshsci-section-caret{transform:rotate(0deg)}
 .dshsci-pinned-row.is-open .dshsci-pinned-caret .dshsci-section-caret{transform:rotate(90deg)}
-.dshsci-pinned-session{display:flex;align-items:center;gap:4px;height:32px;min-width:0;padding:0 8px;border-radius:var(--dsw-radius-md,8px);cursor:pointer;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;user-select:none}
+.dshsci-pinned-session{display:flex;align-items:center;gap:6px;height:32px;min-width:0;padding:0 8px;padding-left:var(--dsh-sidebar-row-padding,8px);border-radius:var(--dsw-radius-md,8px);cursor:pointer;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;user-select:none}
 .dshsci-pinned-session:hover,.dshsci-pinned-session:focus-visible{background:var(--dsw-alias-interactive-bg-hover);outline:none}
 .dshsci-session-slot{display:inline-flex;flex:none;align-items:center;justify-content:center;width:16px;height:16px}
 .dshsci-session-dot{width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-brand-primary)}
 .dshsci-pinned-session .dshsci-recent-time{font-size:11px}
-.dshsci-pinned-more-sessions{display:flex;align-items:center;min-height:26px;margin:0;padding:0 8px 0 26px;border:0;background:0 0;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;line-height:18px;cursor:pointer;text-align:left;border-radius:var(--dsw-radius-md,8px)}
+.dshsci-pinned-more-sessions{display:flex;align-items:center;min-height:26px;margin:0;padding:0 8px;padding-left:calc(var(--dsh-sidebar-row-padding,8px) + 16px + 6px);border:0;background:0 0;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;line-height:18px;cursor:pointer;text-align:left;border-radius:var(--dsw-radius-md,8px)}
 .dshsci-pinned-more-sessions:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+/* 「最近」的「展开更多」：与最近会话行的标题列对齐（行内缩 + 16px 图标列 + 6px 间距）。 */
+.dshsci-recents-more{display:flex;align-items:center;min-height:26px;margin:0;padding:0 8px;padding-left:calc(var(--dsh-sidebar-row-padding,6px) + 16px + 6px);border:0;background:0 0;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;line-height:18px;cursor:pointer;text-align:left;border-radius:var(--dsw-radius-md,8px)}
+.dshsci-recents-more:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dshsci-row-pin{position:absolute;right:6px;top:50%;transform:translateY(-50%);display:inline-flex;pointer-events:none;color:var(--dsw-alias-label-caption,var(--dsw-alias-label-tertiary))}
 [data-row-key^="workspace:"]:hover .dshsci-row-pin,[data-row-key^="workspace:"]:focus-within .dshsci-row-pin{opacity:0}
 [data-row-key^="workspace:"]{position:relative}
@@ -254,10 +309,10 @@ function sbNormalizePins(raw) {
   return out
 }
 
-// ── 「找到项目」的轮转顺序（置顶 → 工作区 → 最近）──
-// 同一个会话可以同时出现在三个 section 里：置顶项目展开后的内联会话、原生工作区分组
-// 里的会话行、以及「最近」聚合列表。按钮每次点击按这个顺序前进一步，跳过不存在的栏。
-const SB_FIND_SECTIONS = ["pinned", "workspace", "recents"]
+// ── 「找到项目」的轮转顺序（最近 → 置顶 → 工作区，与侧栏自上而下的视觉顺序一致）──
+// 同一个会话可以同时出现在三个 section 里：最近聚合列表、置顶项目展开后的内联会话、
+// 以及原生工作区分组里的会话行。按钮每次点击按这个顺序前进一步，跳过不存在的栏。
+const SB_FIND_SECTIONS = ["recents", "pinned", "workspace"]
 const SB_FIND_LABELS = { pinned: "置顶", workspace: "工作区", recents: "最近" }
 
 /** 从 `lastKind` 之后按 SB_FIND_SECTIONS 顺序找下一个可用的栏；没有可用栏时返回 null。 */
@@ -328,7 +383,9 @@ const PINNED_COLLAPSED_KEY = "dsh-science/sidebar/pinned-collapsed"
 const RECENTS_COLLAPSED_KEY = "dsh-science/sidebar/recents-collapsed"
 const WORKSPACES_COLLAPSED_KEY = "dsh-science/sidebar/workspaces-collapsed"
 const PINNED_EXPANDED_KEY = "dsh-science/sidebar/pinned-expanded"
-const RECENTS_LIMIT = 20
+const RECENTS_LIMIT = 50
+// 「最近」默认只展示前 5 条；点一次「展开更多」再展开 5 条（水位不持久化，刷新回到 5 条）。
+const RECENTS_WATERMARK = 5
 const PINNED_SESSION_WATERMARK = 5
 // 「找到项目」定位：高亮时长、等待 React 渲染会话行的上限、以及首屏/列表未就绪时的
 // 重试窗口（毫秒）。刷新页面后立刻点按钮时，会话行要等列表加载才出现，所以失败要重试。
@@ -406,6 +463,15 @@ function applySidebar(ctx) {
     pinnedExpanded: new Set(),
     pinnedWatermark: new Map(),
     pinnedItems: [],
+    // 「最近」的全部候选行（已按最近活跃倒序）与当前可见水位。
+    recentsItems: [],
+    recentsWatermark: RECENTS_WATERMARK,
+    // 0.2.2+：中段滚动容器，以及挂着 wheel 监听的外壳视口（`_scrollArea`）。
+    scrollRegion: null,
+    wheelViewport: null,
+    // 最近一次 sync 认定的侧栏浏览区根节点：MutationObserver 用它做包含性剪枝，
+    // 让主对话区的流式渲染（每秒几十次 childList 变更）完全不进入重同步路径。
+    browserRoot: null,
     sig: "",
     servicesReady: false,
     unsubs: [],
@@ -492,6 +558,56 @@ function applySidebar(ctx) {
     return null
   }
 
+  // DSH 0.2.2+ 的外壳滚动视口（`_scrollArea`）：0.2.2 把「插件 / 自动化任务 / 更多」导航行
+  // 也放进这个视口一起滚，并用 scroll handoff 给「工作区」区块单独分配滚动量。返回 null
+  // 表示还是 0.2.1 的结构（regionArea 自己就是滚动容器），走旧逻辑。
+  const findShellViewport = (region) => {
+    let node = region ? region.parentElement : null
+    for (let depth = 0; depth < 8 && node && node !== document.body; depth += 1, node = node.parentElement) {
+      const cls = typeof node.className === "string" ? node.className : ""
+      if (cls.includes("_scrollArea")) return node
+    }
+    return null
+  }
+
+  // 视口上的 wheel 监听（capture 阶段，先于 shell 的 handoff）：
+  //   · 中段内部的滚轮：只 stopPropagation，让浏览器原生滚动 regionArea；
+  //   · 顶部固定导航行上的滚轮：手动转发给 regionArea（导航不在滚动容器里）。
+  // 不拦的话 shell 的 handoff 会 preventDefault 并把滚动量分给「视口 + 区块」，
+  // 中段收不到滚轮，表现就是「滚不动 / 两种滚动模式」。
+  const onViewportWheel = (event) => {
+    if (state.disposed) return
+    const region = state.scrollRegion
+    if (!region || !region.isConnected) return
+    const target = event.target
+    if (target && typeof target.nodeType === "number" && region.contains(target)) {
+      event.stopPropagation()
+      return
+    }
+    if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
+    const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * region.clientHeight : event.deltaY
+    if (!delta) return
+    event.preventDefault()
+    event.stopPropagation()
+    const max = Math.max(0, region.scrollHeight - region.clientHeight)
+    region.scrollTop = Math.max(0, Math.min(max, region.scrollTop + delta))
+  }
+
+  const unbindViewportWheel = () => {
+    if (state.wheelViewport) state.wheelViewport.removeEventListener("wheel", onViewportWheel, { capture: true })
+    state.wheelViewport = null
+    state.scrollRegion = null
+  }
+
+  const bindViewportWheel = (viewport, region) => {
+    state.scrollRegion = region
+    if (state.wheelViewport === viewport) return
+    unbindViewportWheel()
+    state.scrollRegion = region
+    state.wheelViewport = viewport
+    viewport.addEventListener("wheel", onViewportWheel, { capture: true, passive: false })
+  }
+
   const createSection = (kind) => {
     const el = document.createElement("div")
     el.className = "dshsci-section is-hidden"
@@ -499,8 +615,8 @@ function applySidebar(ctx) {
     return el
   }
 
-  // 置顶/最近是与原生「工作区」平行的两个 section：置顶插在浏览区之前，
-  // 最近插在浏览区之后、侧栏 footer 之前（Codex 的 Pinned / Projects / Recents 顺序）。
+  // 最近/置顶是与原生「工作区」平行的两个 section：最近在最上面，置顶紧随其后，
+  // 原生工作区浏览区在最后（顺序：最近 → 置顶 → 工作区）。
   const ensureSections = (root) => {
     if (!state.pinnedEl) state.pinnedEl = createSection("pinned")
     if (!state.recentsEl) state.recentsEl = createSection("recents")
@@ -513,27 +629,47 @@ function applySidebar(ctx) {
     const region = findRegion(root)
     const wrapper = root.parentElement
     if (!region || !wrapper || wrapper.parentElement !== region) {
-      // 兜底：找不到 regionArea 时把置顶区塞进浏览区顶部（视觉略差但不丢功能）。
+      // 兜底：找不到 regionArea 时把两个注入区塞进浏览区顶部（最近仍在置顶之上）。
       if (state.pinnedEl.parentElement !== root) root.insertBefore(state.pinnedEl, root.firstChild)
-      state.recentsEl.classList.add("is-hidden")
+      if (state.recentsEl.parentElement !== root || state.recentsEl.nextElementSibling !== state.pinnedEl) {
+        root.insertBefore(state.recentsEl, state.pinnedEl)
+      }
+      resetScrollMarkers()
       return true
     }
-    // 置顶 / 工作区 / 最近 都放进 regionArea 这一个滚动容器：置顶在前、最近在后。
+    // 最近 / 置顶 / 工作区 都放进 regionArea 这一个滚动容器：最近在前、置顶次之。
     if (state.pinnedEl.parentElement !== region || state.pinnedEl.nextElementSibling !== wrapper) {
       region.insertBefore(state.pinnedEl, wrapper)
     }
-    if (state.recentsEl.parentElement !== region || state.recentsEl.previousElementSibling !== wrapper) {
-      region.insertBefore(state.recentsEl, wrapper.nextSibling)
+    if (state.recentsEl.parentElement !== region || state.recentsEl.nextElementSibling !== state.pinnedEl) {
+      region.insertBefore(state.recentsEl, state.pinnedEl)
     }
     region.setAttribute("data-dshsci-scroll", "1")
     root.setAttribute("data-dshsci-browser", "1")
+    // 0.2.2+：外壳视口默认会把导航行一起滚走（且和区块各有一个滚动条）。改成固定列，
+    // 让中段 regionArea 成为唯一滚动容器，并拦掉视口上的 handoff wheel 监听。
+    const viewport = findShellViewport(region)
+    if (viewport !== null) {
+      for (const el of document.querySelectorAll("[data-dshsci-viewport]")) if (el !== viewport) el.removeAttribute("data-dshsci-viewport")
+      for (const el of document.querySelectorAll("[data-dshsci-region]")) if (el !== region) el.removeAttribute("data-dshsci-region")
+      viewport.setAttribute("data-dshsci-viewport", "1")
+      region.setAttribute("data-dshsci-region", "1")
+      bindViewportWheel(viewport, region)
+    } else {
+      for (const el of document.querySelectorAll("[data-dshsci-viewport]")) el.removeAttribute("data-dshsci-viewport")
+      for (const el of document.querySelectorAll("[data-dshsci-region]")) el.removeAttribute("data-dshsci-region")
+      unbindViewportWheel()
+    }
     ensureWorkspacesToggle(root)
     return true
   }
 
   const resetScrollMarkers = () => {
-    for (const region of document.querySelectorAll("[data-dshsci-scroll]")) region.removeAttribute("data-dshsci-scroll")
-    for (const root of document.querySelectorAll("[data-dshsci-browser]")) root.removeAttribute("data-dshsci-browser")
+    unbindViewportWheel()
+    for (const el of document.querySelectorAll("[data-dshsci-scroll]")) el.removeAttribute("data-dshsci-scroll")
+    for (const el of document.querySelectorAll("[data-dshsci-browser]")) el.removeAttribute("data-dshsci-browser")
+    for (const el of document.querySelectorAll("[data-dshsci-viewport]")) el.removeAttribute("data-dshsci-viewport")
+    for (const el of document.querySelectorAll("[data-dshsci-region]")) el.removeAttribute("data-dshsci-region")
   }
 
   // 原生「工作区」sectionHeader 没有折叠控件：注入一个与置顶/最近一致的 caret 按钮，
@@ -647,7 +783,8 @@ function applySidebar(ctx) {
       + '<button type="button" class="dshsci-section-head-btn" data-dshsci-act="toggle-section"'
       + ' data-dshsci-section-kind="' + kind + '" aria-expanded="' + (collapsed ? "false" : "true") + '"'
       + ' title="' + (collapsed ? "展开" + label : "收起" + label) + '">'
-      + '<span class="dshsci-section-caret">' + sbIcon("caret") + "</span><span>" + sbEscapeHtml(label) + "</span>"
+      + '<span class="dshsci-section-caret">' + sbIcon("caret") + "</span>"
+      + '<span class="dshsci-section-label">' + sbEscapeHtml(label) + "</span>"
       + "</button>"
       + (count === "" || count === undefined ? "" : '<span class="dshsci-section-count">' + count + "</span>")
       + "</div>"
@@ -713,6 +850,18 @@ function applySidebar(ctx) {
       + "</div>"
   }).join("")
 
+  // 「最近」默认只展示 RECENTS_WATERMARK 条；剩余还有条目时在底部给一个「展开更多」。
+  const recentsBodyHtml = (recents) => {
+    const visible = recents.slice(0, Math.max(RECENTS_WATERMARK, state.recentsWatermark))
+    const hidden = recents.length - visible.length
+    let html = recentsRowsHtml(visible)
+    if (hidden > 0) {
+      html += '<button type="button" class="dshsci-recents-more" data-dshsci-act="recents-more"'
+        + ' title="再展开 ' + Math.min(RECENTS_WATERMARK, hidden) + ' 条">展开更多</button>'
+    }
+    return html
+  }
+
   const renderSections = (pinnedList, recents, recentsTotal) => {
     const pinnedEl = state.pinnedEl
     const recentsEl = state.recentsEl
@@ -731,7 +880,7 @@ function applySidebar(ctx) {
         recentsEl.classList.add("is-hidden")
       } else {
         const html = sectionHeadHtml("recents", "最近", "", state.recentsCollapsed)
-          + '<div class="dshsci-section-body">' + recentsRowsHtml(recents) + "</div>"
+          + '<div class="dshsci-section-body">' + recentsBodyHtml(recents) + "</div>"
         recentsEl.classList.toggle("is-collapsed", state.recentsCollapsed)
         if (recentsEl.innerHTML !== html) recentsEl.innerHTML = html
         recentsEl.classList.remove("is-hidden")
@@ -769,7 +918,10 @@ function applySidebar(ctx) {
           edit.innerHTML = sbIcon("edit")
           actions.insertBefore(edit, actions.lastElementChild)
         }
-        edit.setAttribute("data-dshsci-ws", key.slice(SIDEBAR_ROW_PREFIX.length))
+        // 幂等写入：值没变就不碰 DOM。每次 sync 无条件 setAttribute 会为每个工作区行
+        // 产生一条属性变更，既放大 DOM 变更量又会打断样式共享（流式渲染时每秒数十次）。
+        const wsId = key.slice(SIDEBAR_ROW_PREFIX.length)
+        if (edit.getAttribute("data-dshsci-ws") !== wsId) edit.setAttribute("data-dshsci-ws", wsId)
       }
     }
   }
@@ -778,6 +930,7 @@ function applySidebar(ctx) {
     if (state.disposed) return
     const rows = Array.from(document.querySelectorAll(SIDEBAR_ROW_SEL))
     const root = rows.length > 0 ? findBrowserRoot(rows[0]) : null
+    state.browserRoot = root
     // 侧栏收起为 56px rail / 搜索视图替换列表时没有工作区行：隐藏两个注入区，
     // 等列表恢复后由 MutationObserver 再同步。
     if (!ensureSections(root) || !root) { state.sig = ""; return }
@@ -789,6 +942,8 @@ function applySidebar(ctx) {
     const recentsResult = buildRecents(data, byId)
     const recents = recentsResult.rows
     const recentsTotal = recentsResult.total
+    state.recentsItems = recents
+    if (state.recentsWatermark < RECENTS_WATERMARK) state.recentsWatermark = RECENTS_WATERMARK
     const minute = Math.floor(Date.now() / 60000)
     const sig = JSON.stringify([
       state.pins.map((pin) => pin.workspaceId),
@@ -799,6 +954,7 @@ function applySidebar(ctx) {
       state.pinnedCollapsed,
       state.recentsCollapsed,
       recents.map((item) => [item.id, item.title, item.updatedAt, item.running, item.workspaceTitle]),
+      state.recentsWatermark,
       minute,
     ])
     if (sig !== state.sig) {
@@ -1273,6 +1429,13 @@ function applySidebar(ctx) {
     sync()
   }
 
+  // 「最近」的「展开更多」：每次把可见水位抬高 RECENTS_WATERMARK 条（全部展开后按钮消失）。
+  const expandRecents = () => {
+    state.recentsWatermark = Math.max(RECENTS_WATERMARK, state.recentsWatermark) + RECENTS_WATERMARK
+    state.sig = ""
+    sync()
+  }
+
   const togglePinned = (workspaceId) => {
     if (!workspaceId) return
     if (state.pinnedExpanded.has(workspaceId)) state.pinnedExpanded.delete(workspaceId)
@@ -1435,6 +1598,12 @@ function applySidebar(ctx) {
         changePinnedWatermark(String(actEl.getAttribute("data-dshsci-ws") || ""), 0, act === "pinned-collapse-sessions")
         return
       }
+      if (act === "recents-more") {
+        event.preventDefault()
+        event.stopPropagation()
+        expandRecents()
+        return
+      }
       if (act === "more") {
         event.preventDefault()
         event.stopPropagation()
@@ -1569,23 +1738,45 @@ function applySidebar(ctx) {
     const cls = typeof node.className === "string" ? node.className : ""
     return cls.includes("_listArea") || cls.includes("_sectionHeader")
   }
+  // 侧栏浏览区包含性剪枝：流式 token 只改主对话区，先判 record 是否落在侧栏根内，
+  // 不落在就整条丢弃——每个 token 只付一次 contains()，而不是走完整重同步。
+  const inBrowserRoot = (node, root) => {
+    if (node === root) return true
+    try { return root.contains(node) } catch { return false }
+  }
+  const touchesSidebar = (record) => {
+    const root = state.browserRoot
+    // 还没认出侧栏根（首帧 / 侧栏被整体替换）：保守地按旧规则判定，保证不漏同步。
+    if (!root || !root.isConnected) return true
+    if (inBrowserRoot(record.target, root)) return true
+    if (isRelevantNode(record.target)) return true
+    for (const node of record.addedNodes || []) if (inBrowserRoot(node, root) || isRelevantNode(node)) return true
+    for (const node of record.removedNodes || []) if (isRelevantNode(node)) return true
+    return false
+  }
   const bodyObserver = new MutationObserver((records) => {
     for (const record of records) {
-      if (isRelevantNode(record.target)) return scheduleSync()
-      for (const node of record.addedNodes || []) if (isRelevantNode(node)) return scheduleSync()
-      for (const node of record.removedNodes || []) if (isRelevantNode(node)) return scheduleSync()
+      if (touchesSidebar(record)) { scheduleSync(); return }
     }
   })
   bodyObserver.observe(document.body, { childList: true, subtree: true })
   state.observers.push(bodyObserver)
 
-  state.intervals.push(setInterval(() => {
-    if (state.disposed) return
-    if (!state.servicesReady) {
-      state.servicesReady = bindServices()
-      if (state.servicesReady) scheduleSync()
+  // 服务绑定是一次性事件：就绪立即停表；未就绪时有限次重试（约 60s 后放弃），
+  // 不再常驻 500ms 轮询。
+  let serviceTries = 0
+  const servicesPoll = setInterval(() => {
+    if (state.disposed) { clearInterval(servicesPoll); return }
+    if (state.servicesReady) { clearInterval(servicesPoll); return }
+    state.servicesReady = bindServices()
+    if (state.servicesReady) {
+      clearInterval(servicesPoll)
+      scheduleSync()
+    } else if (++serviceTries >= 120) {
+      clearInterval(servicesPoll)
     }
-  }, 500))
+  }, 500)
+  state.intervals.push(servicesPoll)
 
   // 启动顺序：先拿宿主置顶状态与平台，再首屏同步；宿主不可用时保持空置顶区（不阻塞原生侧栏）。
   sbApi("config")
@@ -1598,7 +1789,7 @@ function applySidebar(ctx) {
   state.servicesReady = bindServices()
   scheduleSync()
 
-  // ── 找到项目：在侧栏定位当前会话（置顶 → 工作区 → 最近 轮转）──────────────
+  // ── 找到项目：在侧栏定位当前会话（最近 → 置顶 → 工作区 轮转）──────────────
   // 同一个会话最多出现在三处：置顶项目展开后的内联会话行、原生工作区分组里的会话行、
   // 「最近」聚合列表。按钮每次点击定位下一处（自动展开对应 section / 工作区分组 /
   // 收起为 rail 的侧栏），滚动到可见位置并播放高亮动画；连续点击即在三栏间轮转。
@@ -1612,6 +1803,19 @@ function applySidebar(ctx) {
     const text = String(value === undefined || value === null ? "" : value)
     if (typeof CSS !== "undefined" && CSS && typeof CSS.escape === "function") return CSS.escape(text)
     return text.replace(/["\\\]]/g, "\\$&")
+  }
+
+  // 行是否真的可见：侧栏 rail / 「搜索会话」视图 / 「工作区」section 折叠时，原生行仍留在
+  // DOM 里但 display:none —— 只按 querySelector 判存在会把滚动条滚到顶部、并返回一个
+  // 「已定位」的假成功（getBoundingClientRect 全 0）。定位一律要求 getClientRects 非空。
+  const findRowVisible = (row) => {
+    if (!row) return false
+    try {
+      if (typeof row.getClientRects === "function") return row.getClientRects().length > 0
+    } catch {
+      /* 退化为「存在即可」 */
+    }
+    return true
   }
 
   const findSessionWorkspace = (sessionId, data) => {
@@ -1766,18 +1970,18 @@ function applySidebar(ctx) {
   const findWorkspaceOccurrence = async (sessionId, data) => {
     const selector = '[data-row-key="session:' + findCssEscape(sessionId) + '"]'
     let row = document.querySelector(selector)
-    if (row) return row
+    if (findRowVisible(row)) return row
     if (state.workspacesCollapsed) {
       state.workspacesCollapsed = false
       try { window.localStorage.setItem(WORKSPACES_COLLAPSED_KEY, "0") } catch { /* ignore */ }
       state.sig = ""
       sync()
       row = document.querySelector(selector)
-      if (row) return row
+      if (findRowVisible(row)) return row
     }
     const expanded = await findEnsureSidebarExpanded()
     row = document.querySelector(selector)
-    if (row) return row
+    if (findRowVisible(row)) return row
     if (!expanded && !document.querySelector(SIDEBAR_ROW_SEL)) return null
     const ws = findSessionWorkspace(sessionId, data)
     if (!ws) return null
@@ -1798,19 +2002,26 @@ function applySidebar(ctx) {
     const deadline = Date.now() + SB_FIND_RENDER_WAIT_MS
     while (Date.now() < deadline) {
       row = document.querySelector(selector)
-      if (row) return row
+      if (findRowVisible(row)) return row
       await findWait(60)
     }
     return null
   }
 
-  // 「最近」出现位置：注入的最近 section 行（默认收起的 section 先展开）。
+  // 「最近」出现位置：注入的最近 section 行（默认收起的 section 先展开；目标在可见水位
+  // 之外时把水位抬到它之后）。
   const findRecentsOccurrence = (sessionId) => {
     if (!state.recentsEl || !state.recentsEl.isConnected) return null
     if (state.recentsEl.classList.contains("is-hidden")) return null
     if (state.recentsCollapsed) {
       state.recentsCollapsed = false
       try { window.localStorage.setItem(RECENTS_COLLAPSED_KEY, "0") } catch { /* ignore */ }
+      state.sig = ""
+      sync()
+    }
+    const index = state.recentsItems.findIndex((entry) => entry.id === sessionId)
+    if (index >= 0 && index >= state.recentsWatermark) {
+      state.recentsWatermark = index + 1
       state.sig = ""
       sync()
     }
@@ -1835,7 +2046,7 @@ function applySidebar(ctx) {
     }
     await findExpandWorkspaceAncestors(data, ws)
     const row = document.querySelector(findWorkspaceRowSelector(ws.workspaceId))
-    if (row === null) return null
+    if (!findRowVisible(row)) return null
     return { row, title: ws.title || "" }
   }
 
@@ -1886,14 +2097,14 @@ function applySidebar(ctx) {
       const kind = SB_FIND_SECTIONS[(start + step) % SB_FIND_SECTIONS.length]
       if (available.indexOf(kind) < 0) continue
       let row = await findOccurrence(kind, id, data)
-      if (!row) continue
+      if (!findRowVisible(row)) continue
       // React 可能在展开后重建行：等两帧再取一次，避免高亮/滚动落在已卸载的节点上。
       await new Promise((resolve) => {
         if (typeof window.requestAnimationFrame === "function") window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))
         else setTimeout(resolve, 32)
       })
       row = await findOccurrence(kind, id, data)
-      if (!row) continue
+      if (!findRowVisible(row)) continue
       findCursor = { sessionId: id, kind }
       findFlash(row)
       findScrollTo(row)
@@ -1904,7 +2115,7 @@ function applySidebar(ctx) {
 
   /**
    * 定位当前会话在侧栏的下一处出现位置：从上次定位的栏之后开始，按
-   * 置顶 → 工作区 → 最近 轮转，跳过不存在/不可达的栏；命中后滚动 + 高亮。
+   * 最近 → 置顶 → 工作区 轮转，跳过不存在/不可达的栏；命中后滚动 + 高亮。
    * 页面刚刷新、列表还在加载时第一轮可能什么都找不到 —— 重试窗口内会自动重试；
    * 仍然找不到会话行时退回定位「所属项目行」（未分组 / 团队子会话 / 超出水位）。
    * @returns {Promise<{ok: boolean, kind?: string, label?: string, error?: string}>}
@@ -1912,7 +2123,7 @@ function applySidebar(ctx) {
   const locateSessionInSidebar = async (sessionId) => {
     const id = String(sessionId === undefined || sessionId === null ? "" : sessionId)
     if (!id) return { ok: false, error: "没有可定位的会话" }
-    if (findBusy) return { ok: false, error: "正在定位…" }
+    if (findBusy) return { ok: false, busy: true, error: "正在定位…" }
     findBusy = true
     try {
       const deadline = Date.now() + SB_FIND_RETRY_WINDOW_MS
@@ -1944,7 +2155,97 @@ function applySidebar(ctx) {
     }
   }
 
-  sbFindSessionApi = { locateNext: locateSessionInSidebar, notify: showToast }
+  // ── 全局搜索：定位「项目行」（原生工作区行）──────────────────────────────
+  // 全局搜索选中一个项目后调用：展开收成 rail 的侧栏 / 清掉「搜索会话」结果视图 /
+  // 展开「工作区」section 与路径祖先分组，滚到该项目行并播放高亮。
+  const findWorkspaceRowOnce = async (workspaceId, data) => {
+    const selector = findWorkspaceRowSelector(workspaceId)
+    let row = document.querySelector(selector)
+    if (findRowVisible(row)) return row
+    // 列表不可见（rail 收起 / 搜索视图 / 「工作区」section 折叠）时原生行仍在 DOM 里但
+    // display:none：先恢复列表，否则 getBoundingClientRect 全 0，滚动与高亮都落在空处。
+    if (!document.querySelector(SIDEBAR_ROW_SEL)) {
+      const expanded = await findEnsureSidebarExpanded()
+      if (!expanded) await findClearSidebarSearch()
+      sync()
+    }
+    if (state.workspacesCollapsed) {
+      state.workspacesCollapsed = false
+      try { window.localStorage.setItem(WORKSPACES_COLLAPSED_KEY, "0") } catch { /* ignore */ }
+      state.sig = ""
+      sync()
+    }
+    row = document.querySelector(selector)
+    if (findRowVisible(row)) return row
+    const list = data && Array.isArray(data.workspaces) ? data.workspaces : []
+    const ws = list.find((item) => item && String(item.workspaceId) === String(workspaceId))
+    if (ws) await findExpandWorkspaceAncestors(data, ws)
+    const deadline = Date.now() + SB_FIND_RENDER_WAIT_MS
+    while (Date.now() < deadline) {
+      row = document.querySelector(selector)
+      if (findRowVisible(row)) return row
+      await findWait(60)
+    }
+    return null
+  }
+
+  /**
+   * 定位一个项目（工作区）在左侧栏的行：页面刚刷新 / 列表还在加载时在重试窗口内重试；
+   * 命中后滚到可见位置并高亮。
+   * @returns {Promise<{ok: boolean, kind?: string, label?: string, error?: string}>}
+   */
+  const locateWorkspaceInSidebar = async (workspaceId) => {
+    const id = String(workspaceId === undefined || workspaceId === null ? "" : workspaceId)
+    if (!id) return { ok: false, error: "没有可定位的项目" }
+    if (findBusy) return { ok: false, busy: true, error: "正在定位…" }
+    findBusy = true
+    try {
+      const deadline = Date.now() + SB_FIND_RETRY_WINDOW_MS
+      let data = readData()
+      let row = await findWorkspaceRowOnce(id, data)
+      let attempts = 1
+      while (!row && Date.now() < deadline) {
+        try { sync() } catch { /* ignore */ }
+        await findWait(180 + Math.min(200, attempts * 40))
+        attempts += 1
+        data = readData()
+        row = await findWorkspaceRowOnce(id, data)
+      }
+      if (!row) {
+        try {
+          window.__dshsciFindDebug = {
+            at: new Date().toISOString(),
+            workspaceId: id,
+            attempts,
+            sidebarRows: document.querySelectorAll(SIDEBAR_ROW_SEL).length,
+            workspacesCollapsed: state.workspacesCollapsed,
+          }
+        } catch { /* 诊断失败不影响主流程 */ }
+        return { ok: false, error: "未在左侧栏找到该项目（已尝试展开侧栏 / 工作区 / 祖先分组）" }
+      }
+      // React 可能在展开后重建行：等两帧再取一次，避免高亮 / 滚动落在已卸载的节点上。
+      await new Promise((resolve) => {
+        if (typeof window.requestAnimationFrame === "function") window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))
+        else setTimeout(resolve, 32)
+      })
+      row = document.querySelector(findWorkspaceRowSelector(id)) || row
+      if (!row.isConnected || !findRowVisible(row)) return { ok: false, error: "项目行已卸载，请重试" }
+      findFlash(row)
+      findScrollTo(row)
+      const ws = (data.workspaces || []).find((item) => item && String(item.workspaceId) === id)
+      return { ok: true, kind: "workspace", label: (ws && ws.title) || id }
+    } finally {
+      findBusy = false
+    }
+  }
+
+  sbFindSessionApi = {
+    locateNext: locateSessionInSidebar,
+    locateWorkspace: locateWorkspaceInSidebar,
+    openSession: openSessionById,
+    pinnedIds: () => state.pins.map((pin) => pin.workspaceId),
+    notify: showToast,
+  }
 
   const cleanup = () => {
     if (state.disposed) return
@@ -2005,7 +2306,7 @@ const sbTest = {
 // 场景：左侧栏很长时，当前会话可能被滚到视野之外；用户想「找回」它。
 // 点击按钮后由 sidebar.js 的 sbFindSessionApi 在侧栏定位当前会话的出现位置：
 //
-//   置顶（项目已置顶且会话可见时）→ 工作区 → 最近
+//   最近 → 置顶（项目已置顶且会话可见时）→ 工作区
 //
 // 每次点击前进一栏（自动展开置顶 section / 祖先与所属工作区分组 / 收起为 rail 的侧栏 /
 // 清掉搜索 query），把目标行滚到侧栏中段中央并播放高亮脉冲；连续点击即在三栏之间轮转。
@@ -2035,7 +2336,7 @@ const FIND_NAV_CSS = `
 const FIND_NAV_LIST_SEL = '[class*="_panelList"]'
 const FIND_NAV_CLASS = "dshsci-find-nav"
 const FIND_NAV_LABEL = "找到项目"
-const FIND_NAV_HINT = "在左侧栏定位当前会话：置顶 → 工作区 → 最近（连续点击轮转）"
+const FIND_NAV_HINT = "在左侧栏定位当前会话：最近 → 置顶 → 工作区（连续点击轮转）"
 
 // 注入后的行与状态：模块级持有，插件卸载时移除（client-modules 也会随 effect 清理）。
 let findNavEl = null
@@ -2156,13 +2457,64 @@ async function findNavRun() {
   }
 }
 
-/** 把按钮挂到 panelList 末尾（「更多」正下方）。找不到容器（侧栏未渲染）时返回 false。 */
+// 「找到项目」下方追加的其它行动作（如「全局搜索」）：[{ id, build(): HTMLElement, el? }]。
+// 由 findNavMount 与「找到项目」行一起挂到 panelList 末尾，顺序 = 注册顺序。
+const findNavExtras = []
+
+/**
+ * 追加一行到「找到项目」下方（同一处 panelList 注入，复用同一套行样式）。
+ * @param {{id: string, build: () => HTMLElement}} extra
+ * @returns {() => void} 移除该行的清理函数
+ */
+function findNavRegisterExtra(extra) {
+  if (!extra || typeof extra.build !== "function") return () => {}
+  // 同 id 重复注册（插件被重复 apply 而旧行未清理）时替换旧行，避免出现两行一样的入口。
+  const existing = extra.id ? findNavExtras.findIndex((item) => item.id === extra.id) : -1
+  if (existing >= 0) {
+    const old = findNavExtras[existing]
+    findNavExtras.splice(existing, 1)
+    if (old.el) {
+      old.el.remove()
+      old.el = null
+    }
+  }
+  findNavExtras.push(extra)
+  findNavMount()
+  return () => {
+    const at = findNavExtras.indexOf(extra)
+    if (at >= 0) findNavExtras.splice(at, 1)
+    if (extra.el) {
+      extra.el.remove()
+      extra.el = null
+    }
+  }
+}
+
+/** 把按钮挂到 panelList 末尾（「更多」正下方），再按注册顺序挂追加行。找不到容器（侧栏未渲染）时返回 false。 */
 function findNavMount() {
   if (typeof document === "undefined") return false
   const list = document.querySelector(FIND_NAV_LIST_SEL)
   if (list === null) return false
   if (findNavEl === null) findNavEl = findNavBuild()
-  if (findNavEl.parentElement !== list || list.lastElementChild !== findNavEl) list.appendChild(findNavEl)
+  const extras = []
+  for (const extra of findNavExtras) {
+    try {
+      extras.push(extra.el || (extra.el = extra.build()))
+    } catch {
+      /* 坏掉的追加行跳过，不能连带「找到项目」行挂不上 */
+    }
+  }
+  // 期望的尾部顺序：…原生行 → 找到项目 → 追加行（按注册顺序）。先保证「找到项目」后面
+  // 没有原生行插进来、且紧跟第一行追加行；再逐行校正追加行。位置都正确时不产生任何 DOM
+  // 变更 —— 否则注入节点自己的变更会反复触发 MutationObserver（observer → mount → 变更 → …）。
+  const tail = extras.length ? extras[extras.length - 1] : findNavEl
+  const tailOk = findNavEl.nextElementSibling === (extras[0] || null) && list.lastElementChild === tail
+  if (findNavEl.parentElement !== list || !tailOk) list.appendChild(findNavEl)
+  let prev = findNavEl
+  for (const el of extras) {
+    if (el.parentElement !== list || el.previousElementSibling !== prev) list.insertBefore(el, prev.nextElementSibling)
+    prev = el
+  }
   return true
 }
 
@@ -2204,6 +2556,10 @@ const findSessionTest = {
   label: FIND_NAV_LABEL,
   hook: "find-session",
   pickSessionId: fsPickSessionId,
+  // 追加行（「全局搜索」）的挂载契约：mount 必须幂等（位置正确时零 DOM 变更），
+  // 否则注入节点自己的变更会反复触发 MutationObserver。
+  findNavMount,
+  findNavRegisterExtra,
 }
 // dsh-science 科研工作台 Web 面板 —— Client 源码（打包进 remote-hosts-ui 同一 client bundle）
 //
@@ -2548,6 +2904,12 @@ const rdCSS = `
 .rd-prog-node .rd-bar{min-width:56px;height:6px}
 .rd-prog-name{font-size:11px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rd-prog-pct{font-size:11px;color:var(--dsw-alias-label-secondary);min-width:34px;text-align:right}
+.rd-q-item{border:1px solid var(--dsw-alias-border-l2);border-radius:8px;padding:6px 8px;margin-top:6px;display:flex;flex-direction:column;gap:3px;cursor:pointer}
+.rd-q-item:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.rd-q-err{border-left:3px solid var(--dsw-alias-state-error-primary,#ef4444)}
+.rd-q-warn{border-left:3px solid var(--dsw-alias-state-warn-primary,#f59e0b)}
+.rd-q-code{font-size:10px;font-family:ui-monospace,Menlo,monospace;color:var(--dsw-alias-label-tertiary)}
+.rd-q-big{font-size:20px;font-weight:600;line-height:26px}
 `
 
 const rdApi = (method, body) =>
@@ -2562,6 +2924,7 @@ const rdStatusLabel = { planned: "计划", running: "进行中", blocked: "受�
 const rdStatusColor = { planned: "#94a3b8", running: "#3b82f6", blocked: "#ef4444", done: "#22c55e", dropped: "#a1a1aa" }
 const rdEdgeLabel = { serial: "串联", parallel: "并联", feedback: "反馈", loop: "循环" }
 const rdEdgeColor = { serial: "#64748b", parallel: "#0ea5e9", feedback: "#ef4444", loop: "#a855f7" }
+const rdQualityLabel = { draft: "草稿", standard: "标准", showcase: "严格" }
 const rdShapes = ["box", "round", "pill", "diamond", "hexagon", "circle", "note"]
 const rdShapeLabel = { box: "矩形", round: "圆角", pill: "胶囊", diamond: "菱形", hexagon: "六边形", circle: "圆形", note: "注释" }
 const rdPalette = ["#4f8ef7", "#22c55e", "#f59e0b", "#ef4444", "#a855f7", "#06b6d4", "#64748b", "#ec4899"]
@@ -2852,6 +3215,9 @@ function RdPage(props) {
   const [sideOpen, setSideOpen] = React.useState(true)
   // 自动布局样式：compact 紧凑蛇形 / horizontal 横向泳道 / vertical 纵向阶段
   const [layoutStyle, setLayoutStyle] = React.useState("compact")
+  // 质量闸门：手动重算的档位与结果（rev 对齐；不手动算时用 show 内嵌的 standard 结果）
+  const [qLevel, setQLevel] = React.useState("standard")
+  const [qResult, setQResult] = React.useState(null)
 
   const canvasRef = React.useRef(null)
   const dragRef = React.useRef(null)
@@ -3245,10 +3611,26 @@ function RdPage(props) {
 
   const aiGenerate = async () => {
     if (!aiGoal.trim()) { setErr("请先填写研究目标"); return }
-    const r = await wrap("AI 生成中…", () => rdApi("generate", { root, goal: aiGoal, mode: aiMode }))
+    const r = await wrap("AI 生成中…（生成 → 校验 → 修复）", () => rdApi("generate", { root, goal: aiGoal, mode: aiMode, quality: qLevel }))
     if (r) {
       if (r.roadmap) { setRm(r.roadmap); const p = {}; for (const n of r.roadmap.nodes) p[n.id] = { x: n.pos.x, y: n.pos.y }; setPositions(p) }
-      setOkMsg(`已生成：新建 ${r.result.created.length} / 更新 ${r.result.updated.length} 节点，新增 ${r.result.edgesAdded.length} 关系（模型 ${r.model.provider}/${r.model.model}）`)
+      const q = r.quality
+      const base = `已生成：新建 ${r.result.created.length} / 更新 ${r.result.updated.length} 节点，新增 ${r.result.edgesAdded.length} 关系（模型 ${r.model.provider}/${r.model.model}，${r.attempts} 轮）`
+      setQResult(null)
+      if (q && !r.passed) {
+        setErr(`${base}。质量闸门未通过：${q.summary.errors} error / ${q.summary.warnings} warning —— 打开「质量」页逐条修（点诊断可直接定位节点）`)
+      } else {
+        setOkMsg(`${base}。质量通过（${q ? q.quality : "standard"} 档：0 error${q ? " / " + q.summary.warnings + " warning" : ""}）`)
+      }
+    }
+  }
+
+  // 手动重算质量诊断（换档位时用；standard 结果已内嵌在 show 里，不必每次请求）
+  const runValidate = async () => {
+    const r = await wrap("校验中…", () => rdApi("validate", { root, quality: qLevel }))
+    if (r) {
+      setQResult(r)
+      setOkMsg(`校验完成（${r.quality} 档）：${r.summary.errors} error / ${r.summary.warnings} warning` + (r.passed ? " · 通过" : " · 未通过"))
     }
   }
 
@@ -3359,12 +3741,29 @@ function RdPage(props) {
   const stats = (rm && rm.stats) || null
   const io = (rm && rm.io) || null
   const prog = rm ? rdProgressOf(rm) : null
+  // 质量诊断：默认用 show 返回里内嵌的 standard 档结果；在「质量」页手动重算（换档位）时
+  // 以 rev 对齐，图一改（rev 变化）就自动回落到内嵌结果，不会显示过期的诊断。
+  const qEmbedded = (rm && rm.quality) || null
+  const qView = qResult && rm && qResult.rev === rm.rev ? qResult : qEmbedded
+  const qErrors = qView && qView.summary ? qView.summary.errors : 0
+  const qWarnings = qView && qView.summary ? qView.summary.warnings : 0
   const transferByEdge = new Map(((io && io.transfers) || []).map((t) => [t.edge, t.artifacts]))
 
   const toolbar = h("div", { className: "rd-head" },
     h("span", { className: "rd-title" }, "技术路线图"),
     rm ? h("span", { className: "rd-count" }, nodes.length + " 节点 / " + edges.length + " 关系" + (io ? " / " + io.artifacts.length + " 产物" : "")) : null,
     stats && stats.cycleCount ? h("span", { className: "rd-count", style: { color: "var(--dsw-alias-state-warn-primary)" } }, "回路 " + stats.cycleCount) : null,
+    // 质量闸门徽标：点开「质量」页看逐条诊断（standard 档，随每次改动自动更新）
+    qView ? h("span", {
+      className: "rd-count",
+      style: {
+        cursor: "pointer",
+        color: qErrors ? "var(--dsw-alias-state-error-primary,#ef4444)"
+          : qWarnings ? "var(--dsw-alias-state-warn-primary)" : "var(--dsw-alias-state-success-primary,#22c55e)",
+      },
+      title: "质量闸门：" + qErrors + " error / " + qWarnings + " warning（点击打开「质量」页）",
+      onClick: () => setTab("q"),
+    }, qErrors ? "质量 " + qErrors + " 错" : qWarnings ? "质量 " + qWarnings + " 警告" : "质量通过") : null,
     // 总进度：所有"已知进度"节点的平均值（未记录进度的不计入），鼠标悬停看样本合计
     prog && prog.overall !== null ? h("div", {
       className: "rd-overall",
@@ -3852,15 +4251,72 @@ function RdPage(props) {
       : h("div", { className: "rd-empty" }, "还没有步骤。"),
   )
 
+  // ── 质量面板：确定性诊断（错误码 + 定位 + 修法），点诊断直接跳到节点/边 ──
+  const sideQ = h("div", null,
+    h("div", { className: "rd-row" },
+      h("select", {
+        className: "rd-select", value: qLevel,
+        title: "质量档位：草稿只看硬错误；标准 0 error 通过；严格要求 0 error 且 0 warning",
+        onChange: (e) => { setQLevel(e.target.value); setQResult(null) },
+      },
+        h("option", { value: "draft" }, "草稿（只看硬错误）"),
+        h("option", { value: "standard" }, "标准（0 error 通过）"),
+        h("option", { value: "showcase" }, "严格（0 error 且 0 warning）")),
+      h("button", { className: "rd-btn", disabled: !!busy || !root, onClick: runValidate }, "重新校验"),
+    ),
+    !qView ? h("div", { className: "rd-empty" }, "宿主未返回质量诊断（需要重启 DSH 载入新引擎）。")
+      : h("div", null,
+        h("div", { className: "rd-row", style: { marginTop: 8 } },
+          h("div", {
+            className: "rd-q-big",
+            style: { color: qView.passed ? "var(--dsw-alias-state-success-primary,#22c55e)" : "var(--dsw-alias-state-error-primary,#ef4444)" },
+          }, qView.passed ? "通过" : "未通过"),
+          h("div", { style: { flex: 1 } }),
+          h("span", { className: "rd-count" }, qView.summary.errors + " error"),
+          h("span", { className: "rd-count" }, qView.summary.warnings + " warning"),
+        ),
+        h("div", { className: "rd-meta", style: { marginTop: 4 } },
+          "档位 " + (rdQualityLabel[qView.quality] || qView.quality) +
+          " · " + qView.summary.nodes + " 节点 / " + qView.summary.tracks + " 泳道 / 最长链 " + qView.summary.maxDepth + " 层 / " + qView.summary.artifacts + " 产物"),
+        qView.quality === "showcase" && qView.summary.errors === 0 && qView.summary.warnings > 0
+          ? h("div", { className: "rd-meta", style: { marginTop: 4, color: "var(--dsw-alias-state-warn-primary)" } },
+            "严格档要求 0 warning，所以这些警告也算未通过；只关心硬错误时可切到「标准」档。")
+          : null,
+        ((qView.diagnostics || []).length
+          ? qView.diagnostics.map((d, i) => h("div", {
+            className: "rd-q-item " + (d.severity === "error" ? "rd-q-err" : "rd-q-warn"),
+            key: d.code + ":" + i,
+            title: d.subject && d.subject.id ? "点击定位 " + d.subject.id : "",
+            onClick: () => {
+              if (!d.subject) return
+              if (d.subject.kind === "node") { setSel([d.subject.id]); setSelEdge(""); setTab("props") }
+              else if (d.subject.kind === "edge" && d.subject.id) { setSelEdge(d.subject.id); setSel([]); setTab("props") }
+            },
+          },
+            h("div", { className: "rd-row" },
+              h("span", { className: "rd-q-code" }, d.code),
+              h("div", { style: { flex: 1 } }),
+              h("span", { className: "rd-meta" }, d.severity === "error" ? "错误" : "警告"),
+            ),
+            h("div", { className: "rd-node-label", style: { fontSize: 12, textAlign: "left" } }, d.message),
+            d.fix ? h("div", { className: "rd-meta" }, "修法：" + d.fix) : null,
+          ))
+          : h("div", { className: "rd-empty" }, "没有发现问题。")),
+        h("div", { className: "rd-meta", style: { marginTop: 10 } },
+          "质量检查是确定性的（不调用模型）：悬空引用、重复标题、串联成环、孤立节点、产物无生产者/消费者、步骤缺 tool 或 IO、进度与状态矛盾、节点/深度/泳道预算。AI 生成会自动跑一遍并把诊断回灌修复。"),
+      ),
+  )
+
   const side = h("div", { className: "rd-side" },
     h("div", { className: "rd-tabs" },
       h("button", { className: "rd-tab" + (tab === "props" ? " rd-tab-on" : ""), onClick: () => setTab("props") }, "属性"),
       h("button", { className: "rd-tab" + (tab === "prog" ? " rd-tab-on" : ""), onClick: () => setTab("prog") }, "进度"),
+      h("button", { className: "rd-tab" + (tab === "q" ? " rd-tab-on" : ""), onClick: () => setTab("q") }, "质量" + (qErrors ? " " + qErrors : qWarnings ? " " + qWarnings : "")),
       h("button", { className: "rd-tab" + (tab === "ver" ? " rd-tab-on" : ""), onClick: () => { setTab("ver"); if (selNode && versions === null) loadVersions() } }, "版本"),
       h("button", { className: "rd-tab" + (tab === "io" ? " rd-tab-on" : ""), onClick: () => setTab("io") }, "数据流"),
       h("button", { className: "rd-tab" + (tab === "ai" ? " rd-tab-on" : ""), onClick: () => setTab("ai") }, "AI 生成"),
     ),
-    tab === "props" ? sideProps : tab === "prog" ? sideProg : tab === "ver" ? sideVer : tab === "io" ? sideIo : sideAi,
+    tab === "props" ? sideProps : tab === "prog" ? sideProg : tab === "q" ? sideQ : tab === "ver" ? sideVer : tab === "io" ? sideIo : sideAi,
   )
 
   return h("div", { className: "rd" },
@@ -5633,7 +6089,9 @@ function AsidePanel(props) {
   }, [params.threadId]);
   if (!store) return null;
   const threads = store.threads || [];
-  const selected = threads.find((thread) => thread.id === selectedId) || threads[0];
+  // 指定了 threadId 却找不到（线程被删 / 面板还挂在旧会话上）时不要退回到 threads[0]：
+  // 那会把「别的线程」当成选中项展示。只有完全没指定线程时才默认选第一条。
+  const selected = selectedId ? threads.find((thread) => thread.id === selectedId) : threads[0];
   const activeId = selected ? selected.id : "";
   const latest = selected ? asLatestRound(selected) : undefined;
   const thinking = Boolean(latest && latest.state === "thinking");
@@ -5824,7 +6282,9 @@ function applyAsidePanel(ctx) {
     const shortcuts = ctx.get("shortcuts");
     if (shortcuts && typeof shortcuts.register === "function") {
       const defaults = {};
-      for (const profile of ["desktop:macos", "desktop:windows", "desktop:linux", "web:macos", "web:windows", "web:linux"]) {
+      // 不声明 web:linux：Web/Linux 的默认键位白名单不含 ⌘⇧S，声明它会让 register()
+      // 在所有平台抛 "Unsupported Web shortcut"（旧版这里带了 web:linux，快捷键其实从未生效）。
+      for (const profile of ["desktop:macos", "desktop:windows", "desktop:linux", "web:macos", "web:windows"]) {
         defaults[profile] = { code: "KeyS", modifiers: ["primary", "shift"] };
       }
       const disposer = shortcuts.register({
@@ -5848,6 +6308,1820 @@ function applyAsidePanel(ctx) {
 }
 
 asTest.asOpenAsidePanel = asOpenAsidePanel;
+// dsh-science 全局搜索 —— ⌘⇧K 命令面板式浮层（shell.overlay）+ 侧栏「全局搜索」行
+//
+// 场景：项目 / 会话 / 题外话越来越多时，「刚才那个会话在哪」「那个项目叫什么」
+// 靠肉眼在左侧栏里翻很慢。全局搜索提供一个随处可开的浮层，输入即筛：
+//
+//   项目（侧栏工作区，含置顶）  → 定位：左侧栏滚到该项目行并高亮
+//   会话（标题 / 所属项目 / cwd）→ 打开该会话，并在左侧栏定位高亮
+//   会话内容（宿主全文检索）    → 打开该会话（命中片段显示在结果副标题）
+//   题外话主题（旁支线程）      → 打开所属会话、定位到对应轮次，并打开右侧旁支面板
+//
+// 入口：
+//   · 快捷键 ⌘⇧K / Ctrl+Shift+K（ctx.get("shortcuts")；⌘K 已被原生「搜索会话」占用，
+//     注册时若与其它命令的默认键位冲突会抛错，这里吞掉并降级为只有侧栏入口）；
+//   · 左侧栏「更多」下方的「全局搜索」行（DOM 注入，复用「找到项目」行的样式，
+//     经 find-session.js 的 findNavRegisterExtra 追加到同一处）。
+//
+// 数据全部来自浏览器侧已有的服务快照，不新增宿主路由（改完只需刷新页面）：
+//   ctx.get("workspaces").list.getSnapshot()   项目（workspaceId / path / title / sessionIds）
+//   ctx.get("sessions").list.getSnapshot()     会话（ids / byId: displayTitle / updatedAt / cwd …）
+//   ctx.get("sessions").search(query, signal)  宿主侧会话内容检索（与原生「搜索会话」同一 RPC）
+//   题外话：asSummary + asStoreFor(sessionId).ensureLoaded()（宿主 /dsh-science/aside/list）
+//
+// 浮层注册在 shell.overlay（框架级浮层槽，list 类型）：关闭时组件返回 null，
+// 不占位、不拦点击；打开时根节点是遮罩（该槽的直接子节点自动 pointer-events:auto）。
+// 定位 / 打开动作复用 sidebar.js 的 sbFindSessionApi（locateWorkspace / openSession /
+// locateNext）与 aside-tree.js 的 asLocateThread、aside-panel.js 的 asOpenAsidePanel。
+
+const GS_NS = "dsh-science.search"
+const GS_OVERLAY_ID = "science-global-search"
+const GS_SHORTCUT_ID = "science.search"
+const GS_MODAL = "science-search"
+const GS_CSS_ID = "dsh-science/global-search.css"
+const GS_SCOPES = ["all", "project", "session", "topic"]
+const GS_LIMIT = { project: 6, session: 8, content: 6, topic: 6 }
+const GS_CONTENT_DEBOUNCE_MS = 220
+const GS_TOPIC_CONCURRENCY = 4
+// 默认键位只声明 5 个 profile，**故意不含 web:linux**：DSH 的快捷键注册会检查所有声明的
+// profile，Web/Linux 的可编辑默认键位白名单里没有 ⌘⇧K（只放行 ⌘/ ⌘⇧, ⌘⇧.），
+// 一旦声明 web:linux，register() 会在**所有平台**抛 "Unsupported Web shortcut"。
+const GS_PROFILES = ["desktop:macos", "desktop:windows", "desktop:linux", "web:macos", "web:windows"]
+const GS_NO_CONTENT = { status: "idle", key: "", items: [], hasMore: false }
+
+// 文案走宿主 locale 服务（zh / en 两个基线语言），服务不可用时退回内置 zh。
+const GS_DICT = {
+  zh: {
+    title: "全局搜索",
+    nav: "全局搜索",
+    navHint: "搜索项目、会话与题外话",
+    placeholder: "搜索项目、会话、题外话…",
+    "scope.all": "全部",
+    "scope.project": "项目",
+    "scope.session": "会话",
+    "scope.topic": "题外话",
+    "group.project": "项目",
+    "group.session": "会话",
+    "group.content": "会话内容",
+    "group.topic": "题外话主题",
+    empty: "没有匹配的结果",
+    loading: "搜索中…",
+    truncated: "结果较多，请细化关键词",
+    contentUnavailable: "内容检索不可用",
+    moreCount: "还有 {count} 项",
+    pinned: "已置顶",
+    running: "运行中",
+    kept: "保留",
+    ephemeral: "临时",
+    sessions: "{count} 个会话",
+    turn: "第 {turn} 轮",
+    "hint.navigate": "↑↓ 选择",
+    "hint.open": "Enter 打开",
+    "hint.scope": "Tab 切换范围",
+    "hint.close": "Esc 关闭",
+    "toast.project": "已定位到项目「{title}」",
+    "toast.notFound": "未在左侧栏找到该项目",
+    "toast.unavailable": "侧栏增强未就绪，无法定位",
+  },
+  en: {
+    title: "Global search",
+    nav: "Global search",
+    navHint: "Search projects, sessions and side topics",
+    placeholder: "Search projects, sessions, side topics…",
+    "scope.all": "All",
+    "scope.project": "Projects",
+    "scope.session": "Sessions",
+    "scope.topic": "Side topics",
+    "group.project": "Projects",
+    "group.session": "Sessions",
+    "group.content": "Session content",
+    "group.topic": "Side topics",
+    empty: "No matches",
+    loading: "Searching…",
+    truncated: "Many results; narrow the query",
+    contentUnavailable: "Content search unavailable",
+    moreCount: "{count} more",
+    pinned: "Pinned",
+    running: "Running",
+    kept: "Kept",
+    ephemeral: "Temporary",
+    sessions: "{count} sessions",
+    turn: "Turn {turn}",
+    "hint.navigate": "↑↓ select",
+    "hint.open": "Enter open",
+    "hint.scope": "Tab switch scope",
+    "hint.close": "Esc close",
+    "toast.project": "Located project “{title}”",
+    "toast.notFound": "Project not found in the sidebar",
+    "toast.unavailable": "Sidebar enhancement is not ready",
+  },
+}
+
+/** 模板占位替换（locale 服务与内置回退共用）。 */
+function gsFormat(template, params) {
+  const text = String(template === undefined || template === null ? "" : template)
+  if (!params) return text
+  return text.replace(/\{(\w+)\}/g, (match, name) => (name in params ? String(params[name]) : match))
+}
+
+/** 生成翻译函数：优先 locale.bind(GS_NS)，失败退回内置 zh 词典。 */
+function gsMakeT(locale) {
+  if (locale && typeof locale.bind === "function") {
+    try {
+      const bound = locale.bind(GS_NS)
+      if (typeof bound === "function") {
+        return (key, params) => {
+          try {
+            const value = bound(key, params)
+            // 命名空间没注册 / 查不到时宿主会直接回显 key：把它当未命中，退回内置 zh。
+            if (typeof value === "string" && value !== "" && value !== key) return value
+          } catch {
+            /* 落到内置词典 */
+          }
+          return gsFormat(GS_DICT.zh[key] || key, params)
+        }
+      }
+    } catch {
+      /* 落到内置词典 */
+    }
+  }
+  return (key, params) => gsFormat(GS_DICT.zh[key] || key, params)
+}
+
+let gsT = gsMakeT(null)
+
+// ── 纯函数（无 DOM / 无服务依赖；供 test/global-search.test.mjs 断言）──────────
+
+/** 查询串 → 小写词数组（空白分隔）。 */
+function gsTerms(query) {
+  return String(query === undefined || query === null ? "" : query)
+    .toLowerCase()
+    .split(/\s+/)
+    .map((term) => term.trim())
+    .filter((term) => term !== "")
+}
+
+/**
+ * 单个词对一段文本的匹配分：0 = 不匹配。
+ * 前缀 100 > 词边界后的子串 80 > 普通子串 60 > 模糊子序列（按顺序命中所有字符）10~40。
+ */
+function gsScoreTerm(term, text) {
+  const needle = String(term || "")
+  const hay = String(text === undefined || text === null ? "" : text).toLowerCase()
+  if (!needle || !hay) return 0
+  const at = hay.indexOf(needle)
+  if (at === 0) return 100
+  if (at > 0) return /[\s/\-_.·、,，]/.test(hay[at - 1]) ? 80 : 60
+  if (needle.length < 2) return 0
+  let cursor = 0
+  let last = -1
+  let gaps = 0
+  for (let i = 0; i < hay.length && cursor < needle.length; i += 1) {
+    if (hay[i] !== needle[cursor]) continue
+    if (last >= 0) gaps += i - last - 1
+    last = i
+    cursor += 1
+  }
+  if (cursor < needle.length) return 0
+  return Math.max(10, 40 - Math.min(30, gaps))
+}
+
+/**
+ * 多词匹配：每个词都要在某个字段里命中（AND），总分是各词最高分之和。
+ * fields 元素可以是字符串或 [文本, 权重]。
+ */
+function gsScore(terms, fields) {
+  if (!Array.isArray(terms) || terms.length === 0) return 0
+  let total = 0
+  for (const term of terms) {
+    let best = 0
+    for (const field of fields || []) {
+      const text = Array.isArray(field) ? field[0] : field
+      const weight = Array.isArray(field) ? Number(field[1]) || 1 : 1
+      const score = gsScoreTerm(term, text) * weight
+      if (score > best) best = score
+    }
+    if (best <= 0) return 0
+    total += best
+  }
+  return total
+}
+
+/** 把文本按命中片段切成 [{text, hit}]（大小写不敏感；用于高亮渲染，不拼 HTML）。 */
+function gsSplitHighlight(text, terms) {
+  const value = String(text === undefined || text === null ? "" : text)
+  const needles = (Array.isArray(terms) ? terms : []).filter((term) => typeof term === "string" && term !== "")
+  if (value === "" || needles.length === 0) return [{ text: value, hit: false }]
+  const lower = value.toLowerCase()
+  const out = []
+  let i = 0
+  while (i < value.length) {
+    let best = -1
+    let bestLen = 0
+    for (const needle of needles) {
+      const at = lower.indexOf(needle, i)
+      if (at < 0) continue
+      if (best < 0 || at < best || (at === best && needle.length > bestLen)) {
+        best = at
+        bestLen = needle.length
+      }
+    }
+    if (best < 0) {
+      out.push({ text: value.slice(i), hit: false })
+      break
+    }
+    if (best > i) out.push({ text: value.slice(i, best), hit: false })
+    out.push({ text: value.slice(best, best + bestLen), hit: true })
+    i = best + bestLen
+  }
+  return out
+}
+
+/** 键盘导航：把下标夹在 [0, length) 内。 */
+function gsClampIndex(index, length) {
+  const size = Number(length) || 0
+  if (size <= 0) return 0
+  const value = Number(index)
+  if (!Number.isFinite(value)) return 0
+  return Math.max(0, Math.min(size - 1, Math.floor(value)))
+}
+
+/** 键盘导航：在列表里前进 / 后退一步（循环）。 */
+function gsStep(index, length, delta) {
+  const size = Number(length) || 0
+  if (size <= 0) return 0
+  const current = gsClampIndex(index, size)
+  return (((current + (Number(delta) || 0)) % size) + size) % size
+}
+
+/** 范围切换：Tab / Shift+Tab 在 GS_SCOPES 里循环。 */
+function gsNextScope(scope, delta) {
+  const at = GS_SCOPES.indexOf(scope)
+  const start = at < 0 ? 0 : at
+  return GS_SCOPES[(((start + (Number(delta) || 0)) % GS_SCOPES.length) + GS_SCOPES.length) % GS_SCOPES.length]
+}
+
+/** 宿主内容检索的最低长度（按码点计：中文 2 个字、英文 2 个字符起）。 */
+function gsShouldSearchContent(query) {
+  return Array.from(String(query === undefined || query === null ? "" : query).trim()).length >= 2
+}
+
+/** 简单并发池：最多 limit 个 worker 同时跑，返回全部结果（失败项为 undefined）。 */
+function gsPool(items, limit, worker) {
+  const list = Array.isArray(items) ? items.slice() : []
+  const size = Math.max(1, Number(limit) || 1)
+  const results = new Array(list.length)
+  let cursor = 0
+  const run = async () => {
+    while (cursor < list.length) {
+      const index = cursor
+      cursor += 1
+      try {
+        results[index] = await worker(list[index], index)
+      } catch {
+        results[index] = undefined
+      }
+    }
+  }
+  const lanes = []
+  for (let i = 0; i < Math.min(size, list.length); i += 1) lanes.push(run())
+  return Promise.all(lanes).then(() => results)
+}
+
+/** 项目候选：侧栏工作区快照 → {id,title,path,pinned,count,running,lastActive}。 */
+function gsBuildProjects(workspaces, sessionsById, pinnedIds) {
+  const pins = new Set((Array.isArray(pinnedIds) ? pinnedIds : []).map((id) => String(id)))
+  const out = []
+  for (const ws of Array.isArray(workspaces) ? workspaces : []) {
+    if (!ws || ws.workspaceId === undefined || ws.workspaceId === null || String(ws.workspaceId) === "") continue
+    const stats = sbSessionStats(ws, sessionsById)
+    out.push({
+      id: String(ws.workspaceId),
+      title: String(ws.title || ws.workspaceId),
+      path: String(ws.path || ""),
+      pinned: pins.has(String(ws.workspaceId)),
+      count: stats.count,
+      running: stats.running,
+      lastActive: stats.lastActive,
+    })
+  }
+  return out
+}
+
+/**
+ * 会话候选：会话列表快照 + 工作区归属。
+ * rows 排除空白草稿 / 子代理 / 已归档（与侧栏「最近」一致）；byId 保留全部非空白、非归档
+ * 会话（含子代理），供内容检索命中时取标题。
+ */
+function gsBuildSessions(snapshot, workspaces) {
+  const byId = (snapshot && snapshot.sessionsById) || {}
+  const ids = (snapshot && snapshot.sessionIds) || []
+  const archived = new Set((snapshot && snapshot.archivedSessionIds) || [])
+  const owner = new Map()
+  for (const ws of Array.isArray(workspaces) ? workspaces : []) {
+    for (const id of (ws && Array.isArray(ws.sessionIds) ? ws.sessionIds : [])) if (!owner.has(id)) owner.set(id, ws)
+  }
+  const rows = []
+  const all = new Map()
+  for (const id of ids) {
+    const summary = byId[id]
+    if (!summary || summary.blank || archived.has(id)) continue
+    const ws = owner.get(id)
+    const row = {
+      id: String(id),
+      title: String(summary.displayTitle || summary.title || id),
+      project: ws ? String(ws.title || "") : "",
+      cwd: String(summary.cwd || ""),
+      updatedAt: Number(summary.updatedAt) || 0,
+      running: Boolean(summary.running),
+      subagent: summary.origin === "subagent",
+    }
+    all.set(row.id, row)
+    if (!row.subagent) rows.push(row)
+  }
+  rows.sort((a, b) => b.updatedAt - a.updatedAt || (a.title < b.title ? -1 : 1))
+  return { rows, byId: all }
+}
+
+/** 题外话候选：summary 行 → 每会话 store 的线程 → {sessionId, threadId, thread, question, haystack…}。 */
+function gsBuildTopics(rows) {
+  const out = []
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const sessionId = String((row && row.sessionId) || "")
+    if (!sessionId) continue
+    const store = asStoreFor(sessionId)
+    if (!store || store.phase !== "ready") continue
+    for (const thread of store.threads || []) {
+      const rounds = Array.isArray(thread.rounds) ? thread.rounds : []
+      const latest = asLatestRound(thread)
+      const quote = (thread.quote && thread.quote.text) || ""
+      const question = (latest && latest.question) || quote || "题外话"
+      const anchorTurn = String((thread.anchor && thread.anchor.turn) || "")
+      out.push({
+        sessionId,
+        threadId: String(thread.id || ""),
+        thread,
+        // anchor.turn 缺省时宿主会写成 "0"：那不是真实轮次，别在界面上显示「第 0 轮」。
+        turn: anchorTurn === "0" ? "" : anchorTurn,
+        question: String(question),
+        haystack: rounds.map((round) => (round.question || "") + " " + (round.answer || "")).join(" ") + " " + quote,
+        lifecycle: thread.lifecycle === "kept" ? "kept" : "ephemeral",
+        updatedAt: Date.parse(thread.updatedAt || thread.createdAt || "") || 0,
+      })
+    }
+  }
+  return out
+}
+
+function gsProjectItem(project, score) {
+  return {
+    kind: "project",
+    id: project.id,
+    title: project.title,
+    path: project.path,
+    pinned: project.pinned,
+    count: project.count,
+    running: project.running,
+    lastActive: project.lastActive,
+    score: score || 0,
+  }
+}
+
+function gsSessionItem(row, score, snippet, contentOnly) {
+  return {
+    kind: contentOnly ? "content" : "session",
+    id: row.id,
+    title: row.title,
+    project: row.project,
+    cwd: row.cwd,
+    updatedAt: row.updatedAt,
+    running: row.running,
+    snippet: snippet || "",
+    score: score || 0,
+  }
+}
+
+/** 项目排序：空查询 = 置顶优先 + 最近活跃（快速切换）；有查询 = 相关度 → 置顶 → 最近活跃。 */
+function gsRankProjects(terms, projects, limit) {
+  const list = Array.isArray(projects) ? projects : []
+  const size = Number(limit) || GS_LIMIT.project
+  if (!Array.isArray(terms) || terms.length === 0) {
+    return list
+      .slice()
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.lastActive - a.lastActive || (a.title < b.title ? -1 : 1))
+      .slice(0, size)
+      .map((project) => gsProjectItem(project, 0))
+  }
+  const scored = []
+  for (const project of list) {
+    const score = gsScore(terms, [[project.title, 1], [project.path, 0.6]])
+    if (score > 0) scored.push({ project, score })
+  }
+  scored.sort((a, b) => b.score - a.score || Number(b.project.pinned) - Number(a.project.pinned)
+    || b.project.lastActive - a.project.lastActive || (a.project.title < b.project.title ? -1 : 1))
+  return scored.slice(0, size).map((entry) => gsProjectItem(entry.project, entry.score))
+}
+
+/** 会话排序：空查询 = 最近活跃；有查询 = 相关度（标题 > 所属项目 > cwd）→ 最近活跃。 */
+function gsRankSessions(terms, sessions, limit) {
+  const list = Array.isArray(sessions) ? sessions : []
+  const size = Number(limit) || GS_LIMIT.session
+  if (!Array.isArray(terms) || terms.length === 0) return list.slice(0, size).map((row) => gsSessionItem(row, 0))
+  const scored = []
+  for (const row of list) {
+    const score = gsScore(terms, [[row.title, 1], [row.project, 0.5], [row.cwd, 0.4]])
+    if (score > 0) scored.push({ row, score })
+  }
+  scored.sort((a, b) => b.score - a.score || b.row.updatedAt - a.row.updatedAt || (a.row.title < b.row.title ? -1 : 1))
+  return scored.slice(0, size).map((entry) => gsSessionItem(entry.row, entry.score))
+}
+
+/** 题外话排序：空查询 = 最近更新；有查询 = 相关度（问题 > 回答/引用 > 所属会话标题）→ 最近更新。 */
+function gsRankTopics(terms, topics, limit, sessionTitleOf) {
+  const list = Array.isArray(topics) ? topics : []
+  const size = Number(limit) || GS_LIMIT.topic
+  const titleOf = typeof sessionTitleOf === "function" ? sessionTitleOf : () => ""
+  const item = (topic, score) => ({
+    kind: "topic",
+    id: topic.threadId,
+    sessionId: topic.sessionId,
+    thread: topic.thread,
+    title: topic.question,
+    sessionTitle: String(titleOf(topic.sessionId) || ""),
+    turn: topic.turn,
+    lifecycle: topic.lifecycle,
+    updatedAt: topic.updatedAt,
+    score: score || 0,
+  })
+  if (!Array.isArray(terms) || terms.length === 0) {
+    return list.slice().sort((a, b) => b.updatedAt - a.updatedAt).slice(0, size).map((topic) => item(topic, 0))
+  }
+  const scored = []
+  for (const topic of list) {
+    const score = gsScore(terms, [[topic.question, 1], [topic.haystack, 0.6], [titleOf(topic.sessionId), 0.5]])
+    if (score > 0) scored.push({ topic, score })
+  }
+  scored.sort((a, b) => b.score - a.score || b.topic.updatedAt - a.topic.updatedAt)
+  return scored.slice(0, size).map((entry) => item(entry.topic, entry.score))
+}
+
+/**
+ * 把候选数据按范围（scope）拼成结果分组：
+ *   project / session（标题命中，可带内容片段）/ content（只在内容里命中）/ topic。
+ * content 只有在检索结果与当前查询一致时才合并，避免上一个查询的慢结果串进来。
+ */
+function gsBuildGroups(terms, scope, base, topics, content) {
+  const groups = []
+  const data = base || { projects: [], sessions: [], byId: new Map() }
+  // 鸭子类型而不是 instanceof：base 可能来自别的 realm（iframe / 测试沙箱）。
+  const byId = data.byId && typeof data.byId.get === "function" ? data.byId : new Map()
+  const want = (kind) => scope === "all" || scope === kind
+  const searching = Array.isArray(terms) && terms.length > 0
+  const key = searching ? terms.join(" ") : ""
+  if (want("project")) {
+    const all = gsRankProjects(terms, data.projects, Number.POSITIVE_INFINITY)
+    const items = all.slice(0, GS_LIMIT.project)
+    if (items.length) groups.push({ kind: "project", items, total: all.length })
+  }
+  if (want("session")) {
+    const all = gsRankSessions(terms, data.sessions, Number.POSITIVE_INFINITY)
+    const items = all.slice(0, GS_LIMIT.session)
+    const known = new Map(items.map((item) => [item.id, item]))
+    const extra = []
+    if (searching && content && content.status === "ready" && content.key === key) {
+      for (const hit of Array.isArray(content.items) ? content.items : []) {
+        const row = byId.get(String((hit && hit.sessionId) || ""))
+        if (!row) continue
+        // 宿主片段已按命中位置截好（≤240 码点），不要再用本地预览二次截断，避免切掉命中词。
+        const snippet = String((hit && hit.snippet) || "")
+        const item = known.get(row.id)
+        if (item) {
+          if (!item.snippet) item.snippet = snippet
+          continue
+        }
+        extra.push(gsSessionItem(row, 0, snippet, true))
+      }
+    }
+    if (items.length) groups.push({ kind: "session", items, total: all.length })
+    if (extra.length) groups.push({ kind: "content", items: extra.slice(0, GS_LIMIT.content), total: extra.length })
+  }
+  if (want("topic")) {
+    const all = gsRankTopics(terms, topics, Number.POSITIVE_INFINITY, (sessionId) => {
+      const row = byId.get(String(sessionId))
+      return row ? row.title : ""
+    })
+    const items = all.slice(0, GS_LIMIT.topic)
+    if (items.length) groups.push({ kind: "topic", items, total: all.length })
+  }
+  return groups
+}
+
+/** 分组 → 扁平候选列表（键盘 ↑↓ 在这份列表里移动）。 */
+function gsFlatten(groups) {
+  const out = []
+  for (const group of Array.isArray(groups) ? groups : []) {
+    for (const item of (group && Array.isArray(group.items) ? group.items : [])) out.push(item)
+  }
+  return out
+}
+
+// ── 状态与数据源 ────────────────────────────────────────────────────────────
+
+// open / seq：浮层开合与打开序号（快捷键、侧栏行、组件三方共享）。
+const gsUi = asMakeStore({ open: false, seq: 0 })
+// rev：候选数据（题外话线程）变化时自增，驱动组件重算。
+const gsDataStore = asMakeStore({ rev: 0 })
+const gsData = { topics: [] }
+// 快捷键是否真的注册成功（Web/Linux 白名单与默认键位冲突都会让 register() 抛错）：
+// 侧栏行只在成功时显示键位提示，避免「广告一个按不出来的键」。
+const gsShortcutState = { registered: false, label: "" }
+let gsCtx = null
+let gsTopicsLoading = false
+let gsTopicsDirty = false
+const GS_EMPTY_BASE = { projects: [], sessions: [], byId: new Map() }
+
+function gsOpen() {
+  // 已经打开时不重置（seq 变化会让组件清空查询）。
+  if (gsUi.open) return
+  gsUi.set({ open: true, seq: (gsUi.seq || 0) + 1 })
+}
+
+function gsClose() {
+  if (gsUi.open) gsUi.set({ open: false })
+}
+
+function gsToggle() {
+  if (gsUi.open) gsClose()
+  else gsOpen()
+}
+
+/** 读取工作区 / 会话列表快照（形状与侧栏增强 readData 一致；服务缺失时返回空）。 */
+function gsReadSnapshots(ctx) {
+  const out = { workspaces: [], sessionsById: {}, sessionIds: [], archivedSessionIds: [] }
+  if (!ctx || typeof ctx.get !== "function") return out
+  try {
+    const ws = ctx.get("workspaces")
+    const snapshot = ws && ws.list && typeof ws.list.getSnapshot === "function" ? ws.list.getSnapshot() : null
+    if (snapshot && Array.isArray(snapshot.items)) out.workspaces = snapshot.items
+    if (snapshot && Array.isArray(snapshot.archivedSessionIds)) out.archivedSessionIds = snapshot.archivedSessionIds
+  } catch {
+    /* 服务形状不同则退化为空列表 */
+  }
+  try {
+    const ss = ctx.get("sessions")
+    const snapshot = ss && ss.list && typeof ss.list.getSnapshot === "function" ? ss.list.getSnapshot() : null
+    if (snapshot && snapshot.byId && typeof snapshot.byId === "object") {
+      out.sessionsById = snapshot.byId
+      out.sessionIds = Array.isArray(snapshot.ids) ? snapshot.ids : Object.keys(snapshot.byId)
+    }
+  } catch {
+    /* 同上 */
+  }
+  return out
+}
+
+function gsPinnedIds() {
+  const api = sbFindSessionApi
+  if (!api || typeof api.pinnedIds !== "function") return []
+  try {
+    const ids = api.pinnedIds()
+    return Array.isArray(ids) ? ids : []
+  } catch {
+    return []
+  }
+}
+
+/** 每次渲染现读快照：项目 / 会话候选永远是最新的。 */
+function gsCollect() {
+  const snapshot = gsReadSnapshots(gsCtx)
+  const sessions = gsBuildSessions(snapshot, snapshot.workspaces)
+  return {
+    projects: gsBuildProjects(snapshot.workspaces, snapshot.sessionsById, gsPinnedIds()),
+    sessions: sessions.rows,
+    byId: sessions.byId,
+  }
+}
+
+/** 载入有题外话的会话的线程（并发受限；store 自带缓存，重复打开不会重复请求）。 */
+function gsLoadTopics() {
+  if (gsTopicsLoading) {
+    // 载入期间 summary 又变了（例如刚刷新完）：结束后再补一轮，最多一轮，不会自激。
+    gsTopicsDirty = true
+    return
+  }
+  const rows = (asSummary.sessions || []).filter((row) => row && row.threads > 0)
+  const stores = rows.map((row) => asStoreFor(row.sessionId)).filter(Boolean)
+  gsTopicsLoading = true
+  gsPool(stores, GS_TOPIC_CONCURRENCY, (store) => Promise.resolve().then(() => store.ensureLoaded()))
+    .then(() => {
+      gsData.topics = gsBuildTopics(rows)
+      gsDataStore.set({ rev: gsDataStore.rev + 1 })
+    })
+    .catch(() => {})
+    .finally(() => {
+      gsTopicsLoading = false
+      if (gsTopicsDirty) {
+        gsTopicsDirty = false
+        gsLoadTopics()
+      }
+    })
+}
+
+/** 打开浮层时刷新：重读 summary（拿到最新会话 → 线程数）并补载线程。 */
+function gsRefresh() {
+  gsDataStore.set({ rev: gsDataStore.rev + 1 })
+  try {
+    if (asSummary.phase !== "loading") asRefreshSummary()
+  } catch {
+    /* 题外话宿主未加载时忽略 */
+  }
+  gsLoadTopics()
+}
+
+// ── 动作 ────────────────────────────────────────────────────────────────────
+
+function gsNotify(message, isError) {
+  const api = sbFindSessionApi
+  if (api && typeof api.notify === "function") api.notify(message, isError)
+}
+
+/** 选中一条结果：关闭浮层，然后定位 / 打开。 */
+function gsActivate(item) {
+  const ctx = gsCtx
+  gsClose()
+  if (!ctx || !item) return
+  const api = sbFindSessionApi
+  if (item.kind === "project") {
+    if (!api || typeof api.locateWorkspace !== "function") {
+      gsNotify(gsT("toast.unavailable"), true)
+      return
+    }
+    Promise.resolve()
+      .then(() => api.locateWorkspace(item.id))
+      // 上一次定位还在进行（findBusy）时不报错：稍等重试一次。
+      .then((result) => (result && result.busy
+        ? new Promise((resolve) => setTimeout(resolve, 400)).then(() => api.locateWorkspace(item.id))
+        : result))
+      .then((result) => {
+        if (result && result.ok) api.notify(gsT("toast.project", { title: item.title }))
+        else if (!(result && result.busy)) api.notify((result && result.error) || gsT("toast.notFound"), true)
+      })
+      .catch((error) => api.notify(String((error && error.message) || error), true))
+    return
+  }
+  if (item.kind === "session" || item.kind === "content") {
+    let opened = false
+    if (api && typeof api.openSession === "function") {
+      try {
+        api.openSession(item.id)
+        opened = true
+      } catch {
+        opened = false
+      }
+    }
+    if (!opened) {
+      try {
+        const ui = ctx.get("uiWorkspace")
+        if (ui && typeof ui.openSession === "function") ui.openSession(item.id)
+      } catch {
+        /* 导航失败则留在原地 */
+      }
+    }
+    // 标题命中的会话顺带在侧栏定位（失败不打扰：会话已经打开了）。
+    if (item.kind === "session" && api && typeof api.locateNext === "function") {
+      Promise.resolve()
+        .then(() => api.locateNext(item.id))
+        .catch(() => {})
+    }
+    return
+  }
+  if (item.kind === "topic") {
+    try {
+      asLocateThread(ctx, item.sessionId, item.thread)
+    } catch {
+      /* 定位失败仍尝试打开旁支面板 */
+    }
+    gsOpenAsideAfterNavigate(ctx, item)
+  }
+}
+
+/**
+ * 题外话：定位会先 openSession 导航，而右侧旁支面板绑定的是「当前会话」——
+ * 立即 openTab 可能把面板挂到上一个会话上（params.threadId 在新会话里不存在）。
+ * 等当前会话切到目标会话（最多 ~1s）再打开。
+ */
+function gsOpenAsideAfterNavigate(ctx, item) {
+  let tries = 0
+  const attempt = () => {
+    let current = ""
+    try {
+      current = String(asCurrentSessionId() || "")
+    } catch {
+      current = ""
+    }
+    if (current === String(item.sessionId) || tries >= 8) {
+      try {
+        asOpenAsidePanel(ctx, item.sessionId, item.thread.id)
+      } catch {
+        /* 右侧栏不可用时静默失败 */
+      }
+      return
+    }
+    tries += 1
+    setTimeout(attempt, 120)
+  }
+  setTimeout(attempt, 0)
+}
+
+// ── 样式（全部走 shell 的 --dsw-alias-* 变量，亮/暗色自动适配）──────────────
+
+const GS_CSS = `
+.dshsci-gs-mask{position:absolute;inset:0;display:flex;align-items:flex-start;justify-content:center;padding:min(12vh,96px) 16px 24px;background:var(--dsw-alias-bg-mask-1,rgba(0,0,0,.34));pointer-events:auto}
+.dshsci-gs-panel{box-sizing:border-box;width:min(680px,100%);max-height:min(72vh,600px);display:flex;flex-direction:column;border:1px solid var(--dsw-alias-border-l2);border-radius:14px;background:var(--dsw-alias-bg-layer-2,#fff);color:var(--dsw-alias-label-primary);box-shadow:0 24px 64px rgba(0,0,0,.28);font-size:13px;line-height:20px;overflow:hidden}
+.dshsci-gs-head{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--dsw-alias-border-l2)}
+.dshsci-gs-head-ico{display:inline-flex;flex:none;align-items:center;justify-content:center;color:var(--dsw-alias-label-tertiary)}
+.dshsci-gs-input{flex:1;min-width:0;height:30px;padding:0;border:0;outline:none;background:0 0;color:inherit;font:inherit;font-size:14px;line-height:22px}
+.dshsci-gs-input::placeholder{color:var(--dsw-alias-label-tertiary)}
+.dshsci-gs-kbd{flex:none;padding:1px 6px;border:1px solid var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));border-radius:6px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-family:ui-monospace,Menlo,monospace}
+.dshsci-gs-scopes{display:flex;gap:6px;padding:8px 12px;border-bottom:1px solid var(--dsw-alias-border-l2)}
+.dshsci-gs-scope{height:24px;padding:0 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:12px;background:0 0;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:16px;cursor:pointer}
+.dshsci-gs-scope:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.dshsci-gs-scope.is-active{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dshsci-gs-body{flex:1 1 auto;min-height:0;overflow-y:auto;padding:6px}
+.dshsci-gs-group+.dshsci-gs-group{margin-top:4px}
+.dshsci-gs-group-title{display:flex;align-items:baseline;gap:6px;padding:4px 8px 2px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
+.dshsci-gs-group-more{color:var(--dsw-alias-label-tertiary);opacity:.85}
+.dshsci-gs-item{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;cursor:pointer}
+.dshsci-gs-item.is-active{background:var(--dsw-alias-interactive-bg-hover)}
+.dshsci-gs-ico{display:inline-flex;flex:none;align-items:center;justify-content:center;width:16px;height:16px;color:var(--dsw-alias-label-tertiary)}
+.dshsci-gs-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.dshsci-gs-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dshsci-gs-sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
+.dshsci-gs-hit{background:0 0;color:var(--dsw-alias-brand-primary);font-weight:600}
+.dshsci-gs-meta{flex:none;display:inline-flex;align-items:center;gap:6px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
+.dshsci-gs-badge{padding:0 6px;border:1px solid var(--dsw-alias-border-l2);border-radius:99px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}
+.dshsci-gs-dot{width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-brand-primary)}
+.dshsci-gs-empty{padding:18px 12px;text-align:center;color:var(--dsw-alias-label-tertiary)}
+.dshsci-gs-foot{display:flex;align-items:center;gap:12px;padding:8px 12px;border-top:1px solid var(--dsw-alias-border-l2);font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
+.dshsci-gs-foot-note{margin-inline-start:auto}
+.dshsci-gs-nav-kbd{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-family:ui-monospace,Menlo,monospace}
+[class*="_collapsed"] .dshsci-gs-nav-kbd{display:none!important}
+`
+
+function gsInjectCss() {
+  if (typeof document === "undefined") return
+  if (document.querySelector('style[data-plugin-css="' + GS_CSS_ID + '"]') !== null) return
+  const tag = document.createElement("style")
+  tag.dataset.plugin = "dsh-science"
+  tag.dataset.pluginCss = GS_CSS_ID
+  tag.textContent = GS_CSS
+  document.head.appendChild(tag)
+}
+
+/** 16px 线性图标（与侧栏增强同一套画法）。 */
+function gsIcon(kind) {
+  const svg = (children) => h("svg", {
+    width: 16, height: 16, viewBox: "0 0 16 16", fill: "none", "aria-hidden": "true",
+    stroke: "currentColor", strokeWidth: 1.2, strokeLinecap: "round", strokeLinejoin: "round",
+  }, children)
+  const chat = "M2.8 4.2c0-.8.6-1.4 1.4-1.4h7.6c.8 0 1.4.6 1.4 1.4v5.2c0 .8-.6 1.4-1.4 1.4H7.4L4.4 13v-2.2H4.2c-.8 0-1.4-.6-1.4-1.4V4.2Z"
+  if (kind === "project") return svg([h("path", { key: "a", d: "M2.4 5.2c0-.7.5-1.2 1.2-1.2h2.1l1.1 1.2h4.6c.7 0 1.2.5 1.2 1.2v4.4c0 .7-.5 1.2-1.2 1.2H3.6c-.7 0-1.2-.5-1.2-1.2V5.2Z" })])
+  if (kind === "content") return svg([h("path", { key: "a", d: "M3.2 4.4h9.6M3.2 8h9.6M3.2 11.6h5.6" })])
+  if (kind === "search") return svg([h("circle", { key: "a", cx: 7.2, cy: 7.2, r: 4.2 }), h("path", { key: "b", d: "m10.4 10.4 3 3" })])
+  return svg([h("path", { key: "a", d: chat })])
+}
+
+/** 命中片段渲染成 <mark>，其余保持纯文本（不拼 HTML）。 */
+function gsHighlightNodes(text, terms) {
+  return gsSplitHighlight(text, terms).map((segment, index) => (
+    segment.hit
+      ? h("mark", { key: index, className: "dshsci-gs-hit" }, segment.text)
+      : h("span", { key: index }, segment.text)
+  ))
+}
+
+function gsRenderItem(item, index, active, terms, onActivate, onHover) {
+  let subtitle = ""
+  let meta = null
+  if (item.kind === "project") {
+    subtitle = item.path
+    meta = h("span", { className: "dshsci-gs-meta" },
+      item.pinned ? h("span", { className: "dshsci-gs-badge" }, gsT("pinned")) : null,
+      h("span", null, gsT("sessions", { count: item.count })))
+  } else if (item.kind === "session") {
+    subtitle = [item.project, item.snippet].filter(Boolean).join(" · ")
+    meta = h("span", { className: "dshsci-gs-meta" },
+      item.running ? h("span", { className: "dshsci-gs-dot", title: gsT("running") }) : null,
+      h("span", null, sbRelativeTime(item.updatedAt)))
+  } else if (item.kind === "content") {
+    subtitle = item.snippet
+    meta = h("span", { className: "dshsci-gs-meta" }, h("span", null, sbRelativeTime(item.updatedAt)))
+  } else {
+    subtitle = [item.sessionTitle, item.turn ? gsT("turn", { turn: item.turn }) : ""].filter(Boolean).join(" · ")
+    meta = h("span", { className: "dshsci-gs-meta" },
+      h("span", { className: "dshsci-gs-badge" }, gsT(item.lifecycle === "kept" ? "kept" : "ephemeral")))
+  }
+  return h("div", {
+    key: item.kind + ":" + item.id,
+    id: "dshsci-gs-opt-" + index,
+    className: "dshsci-gs-item" + (index === active ? " is-active" : ""),
+    role: "option",
+    "aria-selected": index === active ? "true" : "false",
+    "data-gs-index": index,
+    // 用 mousemove 而不是 mouseenter：↑↓ 滚动列表后，静止的光标可能被重新「进入」某个行，
+    // mouseenter 会把键盘高亮抢回去。
+    onMouseMove: () => onHover(index),
+    onClick: () => onActivate(item),
+  },
+    h("span", { className: "dshsci-gs-ico" }, gsIcon(item.kind)),
+    h("div", { className: "dshsci-gs-main" },
+      h("div", { className: "dshsci-gs-title", title: item.title }, gsHighlightNodes(item.title, terms)),
+      subtitle ? h("div", { className: "dshsci-gs-sub", title: subtitle }, gsHighlightNodes(subtitle, terms)) : null,
+    ),
+    meta,
+  )
+}
+
+/** shell.overlay 里的浮层组件：关闭时返回 null（不占位、不拦点击）。 */
+function GlobalSearchOverlay() {
+  useAsideVersion(gsUi)
+  useAsideVersion(gsDataStore)
+  const open = Boolean(gsUi.open)
+  const [query, setQuery] = React.useState("")
+  const [scope, setScope] = React.useState("all")
+  const [active, setActive] = React.useState(0)
+  const [content, setContent] = React.useState(GS_NO_CONTENT)
+  const inputRef = React.useRef(null)
+  const bodyRef = React.useRef(null)
+  const searchRef = React.useRef({ controller: null, timer: 0 })
+  const restoreRef = React.useRef(null)
+
+  const terms = React.useMemo(() => gsTerms(query), [query])
+  const base = React.useMemo(() => (open ? gsCollect() : GS_EMPTY_BASE), [open, query, gsDataStore.rev])
+  const groups = React.useMemo(
+    () => gsBuildGroups(terms, scope, base, gsData.topics, content),
+    [terms, scope, base, gsDataStore.rev, content],
+  )
+  const flat = React.useMemo(() => gsFlatten(groups), [groups])
+  const index = gsClampIndex(active, flat.length)
+  // 内容检索的「进行中」判定：查询已变但结果还没回来（含防抖窗口），避免空态先闪一下
+  // 「没有匹配的结果」。scope 只影响本地分组时不必显示内容检索状态。
+  const searching = gsShouldSearchContent(query)
+  const contentKey = terms.join(" ")
+  const contentPending = open && searching && scope !== "project" && scope !== "topic" && content.key !== contentKey
+  const contentLoading = content.status === "loading" || contentPending
+  const listId = "dshsci-gs-listbox"
+  const optionId = (at) => "dshsci-gs-opt-" + at
+
+  // 打开：重置查询 / 范围 / 高亮，刷新候选，聚焦输入框；关闭：把焦点还给打开前的元素。
+  React.useEffect(() => {
+    if (!open) return undefined
+    try {
+      restoreRef.current = document.activeElement
+    } catch {
+      restoreRef.current = null
+    }
+    setQuery("")
+    setScope("all")
+    setActive(0)
+    gsRefresh()
+    const timer = setTimeout(() => {
+      try {
+        if (inputRef.current) inputRef.current.focus()
+      } catch {
+        /* 忽略 */
+      }
+    }, 0)
+    return () => {
+      clearTimeout(timer)
+      const previous = restoreRef.current
+      restoreRef.current = null
+      try {
+        if (previous && previous.isConnected && typeof previous.focus === "function") previous.focus()
+      } catch {
+        /* 忽略 */
+      }
+    }
+  }, [open, gsUi.seq])
+
+  // 宿主内容检索：防抖 + 可取消；只在会话相关范围里发起。
+  React.useEffect(() => {
+    const state = searchRef.current
+    if (state.controller) {
+      state.controller.abort()
+      state.controller = null
+    }
+    if (state.timer) {
+      clearTimeout(state.timer)
+      state.timer = 0
+    }
+    const key = gsTerms(query).join(" ")
+    // 宿主检索是「字面短语」：原样发送去空白后的查询（保留大小写与词间空格），
+    // key 只用于判断结果是否属于当前查询（本地分词后的小写形式）。
+    const raw = String(query === undefined || query === null ? "" : query).trim()
+    const sessions = open && gsCtx && typeof gsCtx.get === "function" ? gsCtx.get("sessions") : undefined
+    if (!open || scope === "project" || scope === "topic" || !gsShouldSearchContent(query)
+      || !sessions || typeof sessions.search !== "function") {
+      setContent(GS_NO_CONTENT)
+      return undefined
+    }
+    const controller = new AbortController()
+    state.controller = controller
+    setContent({ status: "loading", key, items: [], hasMore: false })
+    state.timer = setTimeout(() => {
+      state.timer = 0
+      Promise.resolve()
+        .then(() => sessions.search(raw, controller.signal))
+        .then((result) => {
+          if (controller.signal.aborted) return
+          if (result && result.ok && result.value) {
+            setContent({
+              status: "ready",
+              key,
+              items: Array.isArray(result.value.items) ? result.value.items : [],
+              hasMore: Boolean(result.value.hasMore),
+            })
+          } else {
+            setContent({ status: "error", key, items: [], hasMore: false })
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setContent({ status: "error", key, items: [], hasMore: false })
+        })
+    }, GS_CONTENT_DEBOUNCE_MS)
+    return () => {
+      if (state.timer) {
+        clearTimeout(state.timer)
+        state.timer = 0
+      }
+      controller.abort()
+      if (state.controller === controller) state.controller = null
+    }
+  }, [open, query, scope])
+
+  // 高亮项滚进可视区（只在结果列表内部滚动，不动整页）。
+  React.useEffect(() => {
+    if (!open || !bodyRef.current) return
+    const node = bodyRef.current.querySelector('[data-gs-index="' + index + '"]')
+    if (node && typeof node.scrollIntoView === "function") {
+      try {
+        node.scrollIntoView({ block: "nearest" })
+      } catch {
+        /* 忽略 */
+      }
+    }
+  }, [open, index, flat.length])
+
+  if (!open) return null
+
+  const onKeyDown = (event) => {
+    // 只处理来自输入框（或面板自身）的按键：范围 chip 上的 Enter / Space 交给按钮自己。
+    if (event.target !== inputRef.current && event.target !== event.currentTarget) return
+    const key = event.key
+    if (key === "Escape") {
+      event.preventDefault()
+      event.stopPropagation()
+      gsClose()
+    } else if (key === "ArrowDown") {
+      event.preventDefault()
+      event.stopPropagation()
+      setActive(gsStep(index, flat.length, 1))
+    } else if (key === "ArrowUp") {
+      event.preventDefault()
+      event.stopPropagation()
+      setActive(gsStep(index, flat.length, -1))
+    } else if (key === "Enter") {
+      event.preventDefault()
+      event.stopPropagation()
+      const item = flat[index]
+      if (item) gsActivate(item)
+    } else if (key === "Tab") {
+      event.preventDefault()
+      event.stopPropagation()
+      setScope(gsNextScope(scope, event.shiftKey ? -1 : 1))
+      setActive(0)
+    }
+  }
+
+  let cursor = 0
+  let body = null
+  try {
+    body = flat.length === 0
+      ? h("div", { className: "dshsci-gs-empty", role: "status", "aria-live": "polite" },
+        contentLoading ? gsT("loading") : gsT("empty"))
+      : groups.map((group) => h("div", {
+        className: "dshsci-gs-group",
+        key: group.kind,
+        role: "group",
+        "aria-label": gsT("group." + group.kind),
+      },
+        h("div", { className: "dshsci-gs-group-title" },
+          h("span", null, gsT("group." + group.kind)),
+          group.total > group.items.length
+            ? h("span", { className: "dshsci-gs-group-more" }, gsT("moreCount", { count: group.total - group.items.length }))
+            : null,
+        ),
+        group.items.map((item) => {
+          const at = cursor
+          cursor += 1
+          return gsRenderItem(item, at, index, terms, gsActivate, setActive)
+        }),
+      ))
+  } catch (error) {
+    body = h("div", { className: "dshsci-gs-empty" }, String((error && error.message) || error))
+  }
+
+  return h("div", {
+    className: "dshsci-gs-mask",
+    "data-dshsci-ui": "1",
+    onMouseDown: (event) => {
+      if (event.target === event.currentTarget) gsClose()
+    },
+  },
+    h("div", {
+      className: "dshsci-gs-panel",
+      role: "dialog",
+      "aria-modal": "true",
+      "aria-label": gsT("title"),
+      "data-shortcut-modal": GS_MODAL,
+      onKeyDown,
+      onMouseDown: (event) => {
+        event.stopPropagation()
+        // 点在面板空白处时不要让输入框失焦（否则 Esc / ↑↓ / Enter 会丢）。
+        const tag = event.target && event.target.tagName
+        if (tag !== "BUTTON" && tag !== "INPUT") event.preventDefault()
+      },
+    },
+      h("div", { className: "dshsci-gs-head" },
+        h("span", { className: "dshsci-gs-head-ico" }, gsIcon("search")),
+        h("input", {
+          ref: inputRef,
+          className: "dshsci-gs-input",
+          type: "text",
+          value: query,
+          placeholder: gsT("placeholder"),
+          "aria-label": gsT("title"),
+          role: "combobox",
+          "aria-expanded": "true",
+          "aria-controls": listId,
+          "aria-autocomplete": "list",
+          "aria-activedescendant": flat.length > 0 ? optionId(index) : undefined,
+          autoComplete: "off",
+          spellCheck: false,
+          onChange: (event) => {
+            setQuery(event.target.value)
+            setActive(0)
+          },
+        }),
+        h("span", { className: "dshsci-gs-kbd" }, "Esc"),
+      ),
+      h("div", { className: "dshsci-gs-scopes" }, GS_SCOPES.map((name) => h("button", {
+        key: name,
+        type: "button",
+        className: "dshsci-gs-scope" + (scope === name ? " is-active" : ""),
+        "aria-pressed": scope === name ? "true" : "false",
+        onClick: () => {
+          setScope(name)
+          setActive(0)
+          try {
+            if (inputRef.current) inputRef.current.focus()
+          } catch {
+            /* 忽略 */
+          }
+        },
+      }, gsT("scope." + name)))),
+      h("div", { className: "dshsci-gs-body", id: listId, ref: bodyRef, role: "listbox", "aria-label": gsT("title") }, body),
+      h("div", { className: "dshsci-gs-foot" },
+        h("span", null, gsT("hint.navigate")),
+        h("span", null, gsT("hint.open")),
+        h("span", null, gsT("hint.scope")),
+        h("span", null, gsT("hint.close")),
+        contentLoading
+          ? h("span", { className: "dshsci-gs-foot-note" }, gsT("loading"))
+          : content.status === "error"
+            ? h("span", { className: "dshsci-gs-foot-note" }, gsT("contentUnavailable"))
+            : (content.status === "ready" && content.hasMore
+              ? h("span", { className: "dshsci-gs-foot-note" }, gsT("truncated"))
+              : null),
+      ),
+    ),
+  )
+}
+
+// ── 侧栏入口行（追加到「找到项目」下方）────────────────────────────────────
+
+const GS_SEARCH_SVG = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.2"/><path d="m10.4 10.4 3 3"/></svg>'
+
+function gsShortcutLabel() {
+  let mac = false
+  try {
+    // 桌面壳会在 <html data-platform> 上标出宿主系统；浏览器里退回 navigator。
+    const root = typeof document !== "undefined" ? document.documentElement : null
+    const marked = root && root.dataset ? String(root.dataset.platform || "") : ""
+    if (marked) mac = /darwin|mac/i.test(marked)
+    else mac = /darwin|mac|iphone|ipad/i.test(String((typeof navigator !== "undefined" && (navigator.userAgent || navigator.platform)) || ""))
+  } catch {
+    mac = false
+  }
+  return mac ? "⌘⇧K" : "Ctrl+Shift+K"
+}
+
+function gsBuildNavRow() {
+  const button = document.createElement("button")
+  button.type = "button"
+  button.className = FIND_NAV_CLASS + " dshsci-gs-nav"
+  button.setAttribute("data-dshsci-act", "global-search")
+  button.setAttribute("aria-label", gsT("nav"))
+  const keyLabel = gsShortcutState.registered ? gsShortcutState.label : ""
+  button.title = keyLabel ? gsT("navHint") + "（" + keyLabel + "）" : gsT("navHint")
+  button.innerHTML = '<span class="dshsci-find-nav-glyph">' + GS_SEARCH_SVG + "</span>"
+    + '<span class="dshsci-find-nav-title">' + sbEscapeHtml(gsT("nav")) + "</span>"
+    + (keyLabel ? '<span class="dshsci-gs-nav-kbd">' + sbEscapeHtml(keyLabel) + "</span>" : "")
+  button.addEventListener("click", (event) => {
+    event.preventDefault()
+    event.stopPropagation()
+    gsOpen()
+  })
+  return button
+}
+
+// ── 挂载 ────────────────────────────────────────────────────────────────────
+
+/** 注册一个随插件生命周期自动清理的 effect（ctx.effect 不可用时退回 ctx.on("dispose")）。 */
+function gsEffect(ctx, fn) {
+  try {
+    if (ctx && typeof ctx.effect === "function") return ctx.effect(fn)
+  } catch {
+    /* 落到下面的直接执行 */
+  }
+  let dispose
+  try {
+    dispose = fn()
+  } catch {
+    return undefined
+  }
+  try {
+    if (ctx && typeof ctx.on === "function") {
+      ctx.on("dispose", () => {
+        try {
+          if (typeof dispose === "function") dispose()
+        } catch {
+          /* 忽略 */
+        }
+      })
+    }
+  } catch {
+    /* 忽略 */
+  }
+  return dispose
+}
+
+function applyGlobalSearch(ctx) {
+  if (!ctx) return
+  gsCtx = ctx
+  try {
+    const locale = typeof ctx.get === "function" ? ctx.get("locale") : undefined
+    if (locale && typeof locale.register === "function") {
+      gsEffect(ctx, () => {
+        try {
+          return locale.register(GS_NS, GS_DICT)
+        } catch {
+          return undefined
+        }
+      })
+    }
+    gsT = gsMakeT(locale)
+  } catch {
+    /* 文案退回内置 zh */
+  }
+  if (typeof document === "undefined") return
+  gsInjectCss()
+  // 浮层：shell.overlay 是框架级浮层槽（list），新 id 与宿主已有条目并存。
+  try {
+    const slots = ctx.get("slots")
+    if (slots && typeof slots.inject === "function" && typeof slots.register === "function") {
+      slots.inject("shell.overlay", () => slots.register(
+        { name: "shell.overlay", id: GS_OVERLAY_ID, order: 40 },
+        GlobalSearchOverlay,
+      ))
+    }
+  } catch {
+    /* 老版本 DSH 没有该槽时静默降级（仍可用侧栏行 + 快捷键） */
+  }
+  // 快捷键：⌘K 已被原生「搜索会话」占用，这里用 ⌘⇧K / Ctrl+Shift+K。
+  try {
+    const shortcuts = ctx.get("shortcuts")
+    gsShortcutState.registered = false
+    gsShortcutState.label = ""
+    if (shortcuts && typeof shortcuts.register === "function") {
+      const defaults = {}
+      for (const profile of GS_PROFILES) defaults[profile] = { code: "KeyK", modifiers: ["primary", "shift"] }
+      gsEffect(ctx, () => {
+        const dispose = shortcuts.register({
+          id: GS_SHORTCUT_ID,
+          label: () => gsT("title"),
+          aliases: ["global search", "search projects", "search sessions"],
+          defaults,
+          regions: ["page", "editable"],
+          modals: [GS_MODAL],
+          resolve: ({ modal }) => (modal !== null && modal !== GS_MODAL
+            ? { status: "pass" }
+            : { status: "handled", run: () => gsToggle() }),
+        })
+        gsShortcutState.registered = true
+        gsShortcutState.label = gsShortcutLabel()
+        return dispose
+      })
+    }
+  } catch (error) {
+    try {
+      console.warn("[dsh-science] 全局搜索快捷键注册失败（键位冲突？），仍可从侧栏打开：", error)
+    } catch {
+      /* 忽略 */
+    }
+  }
+  // 侧栏行：追加到「找到项目」下方（同一处 panelList 注入）。
+  try {
+    gsEffect(ctx, () => findNavRegisterExtra({ id: "global-search", build: gsBuildNavRow }))
+  } catch {
+    /* 侧栏未渲染时忽略 */
+  }
+  // 题外话 summary 变化（新建 / 删除线程）时补载线程。
+  try {
+    gsEffect(ctx, () => asSummary.subscribe(() => {
+      if (gsUi.open) gsLoadTopics()
+    }))
+  } catch {
+    /* 忽略 */
+  }
+  gsEffect(ctx, () => () => {
+    gsClose()
+    if (gsCtx === ctx) gsCtx = null
+  })
+}
+
+// 供 test/global-search.test.mjs 复用的纯函数与契约。
+const gsTest = {
+  GS_NS,
+  GS_OVERLAY_ID,
+  GS_SHORTCUT_ID,
+  GS_MODAL,
+  GS_SCOPES,
+  GS_LIMIT,
+  GS_PROFILES,
+  GS_DICT,
+  apply: applyGlobalSearch,
+  gsUi,
+  gsFormat,
+  gsTerms,
+  gsScoreTerm,
+  gsScore,
+  gsSplitHighlight,
+  gsClampIndex,
+  gsStep,
+  gsNextScope,
+  gsShouldSearchContent,
+  gsPool,
+  gsBuildProjects,
+  gsBuildSessions,
+  gsBuildTopics,
+  gsRankProjects,
+  gsRankSessions,
+  gsRankTopics,
+  gsBuildGroups,
+  gsFlatten,
+}
+// NGS 运行卡片的纯数据模型（无 React / 无 DOM）——
+// 从工具调用的 args / 返回 JSON 归一化出卡片需要的视图模型，并负责
+// 「工具返回 → 轮询合并」的幂等更新。与宿主侧 engines/ngs-observation.mjs
+// 的 ExecutionObservation schema 对齐（schema_version=1）。
+//
+// 之所以拆成独立文件：Node 侧单测（test/ngs-run.test.mjs）可以直接 import 这些纯函数，
+// 不需要构建 client bundle。
+
+const NGS_TERMINAL_STATUSES = ["succeeded", "failed", "cancelled", "unknown"];
+
+const STATUS_LABELS = {
+  ready: { label: "可执行", tone: "info" },
+  blocked: { label: "已阻断", tone: "warning" },
+  starting: { label: "启动中", tone: "info" },
+  running: { label: "运行中", tone: "info" },
+  succeeded: { label: "已完成", tone: "success" },
+  failed: { label: "失败", tone: "danger" },
+  cancelled: { label: "已取消", tone: "neutral" },
+  unknown: { label: "状态未知", tone: "warning" },
+};
+
+function ngsParseJson(text) {
+  if (typeof text !== "string" || text.trim() === "") return null;
+  try {
+    const value = JSON.parse(text);
+    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function ngsIsTerminal(status) {
+  return NGS_TERMINAL_STATUSES.includes(String(status || ""));
+}
+
+function ngsStatusView(status) {
+  const key = String(status || "").trim();
+  const known = STATUS_LABELS[key];
+  if (known) return { status: key, terminal: ngsIsTerminal(key), ...known };
+  const label = key ? key.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : "未知";
+  return { status: key || "unknown", label, tone: "neutral", terminal: ngsIsTerminal(key) };
+}
+
+/** 取日志尾部的最后一条非空行（对应 Codex 卡片的 Latest 一栏）。 */
+function ngsLastLogLine(text) {
+  if (typeof text !== "string" || text === "") return "";
+  const lines = text.split("\n");
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i].trim();
+    if (line) return line.length > 200 ? `${line.slice(0, 200)}…` : line;
+  }
+  return "";
+}
+
+function attemptsTotal(execution) {
+  const counts = execution?.counts;
+  if (counts && Number.isFinite(counts.total)) return counts.total;
+  return Array.isArray(execution?.attempts) ? execution.attempts.length : 0;
+}
+
+/** 把 ExecutionObservation 归一化成卡片直接可渲染的字段。 */
+function ngsExecutionModel(execution) {
+  const available = Boolean(execution && execution.evidence && execution.evidence.available);
+  const counts = execution?.counts ?? {};
+  const progress = execution?.progress ?? {};
+  const attempts = Array.isArray(execution?.attempts) ? execution.attempts : [];
+  const processes = Array.isArray(execution?.structure?.processes) ? execution.structure.processes : [];
+  const lastAttempt = attempts.length ? attempts[attempts.length - 1] : null;
+  const finished =
+    Number.isFinite(progress.finished_attempts)
+      ? progress.finished_attempts
+      : (counts.completed ?? 0) + (counts.cached ?? 0) + (counts.failed ?? 0) + (counts.aborted ?? 0);
+  const total = Number.isFinite(progress.total) ? progress.total : null;
+  const determinate = progress.determinate === true && total !== null;
+  return {
+    available,
+    reason: execution?.evidence?.reason ?? null,
+    coverage: execution?.evidence?.coverage ?? "",
+    evidencePath: execution?.evidence?.path ?? null,
+    recordCount: Number.isFinite(execution?.evidence?.record_count) ? execution.evidence.record_count : null,
+    engine: execution?.engine ?? null,
+    progressText: determinate ? `${progress.completed ?? 0} / ${total}` : `${finished} 已完成`,
+    completed: Number.isFinite(progress.completed) ? progress.completed : 0,
+    total,
+    determinate,
+    finished,
+    latestProcess: lastAttempt?.process_label || lastAttempt?.process || "等待首个任务",
+    attemptsTotal: attemptsTotal(execution),
+    attemptsTruncated: execution?.attempts_truncated === true,
+    processes: processes.map((process) => ({
+      name: process.name,
+      label: process.label,
+      counts: process.counts ?? {},
+    })),
+    rows: attempts.map((attempt) => ({
+      key: attempt.attempt_id || `${attempt.process}:${attempt.task_id}`,
+      process: attempt.process_label || attempt.process,
+      sampleOrShard: attempt.sample_or_shard || "—",
+      duration: attempt.duration || attempt.realtime || "—",
+      peakMemory: attempt.peak_rss || attempt.peak_vmem || "—",
+      state: attempt.state || "unknown",
+    })),
+  };
+}
+
+function stringValue(value) {
+  return typeof value === "string" ? value : "";
+}
+
+function numberValue(value) {
+  return Number.isFinite(value) ? value : null;
+}
+
+/**
+ * 由工具调用的参数与返回构造卡片模型。
+ *
+ * @param {object|null} args  工具参数（JSON）
+ * @param {object|null} result 工具返回的 structured JSON（result 阶段才有）
+ * @param {string} phase     "preparing" | "start" | "result"
+ * @returns {object} 视图模型
+ */
+function ngsBuildModel(args, result, phase = "result") {
+  const input = args && typeof args === "object" ? args : {};
+  const payload = result && typeof result === "object" ? result : null;
+  const hasRun = Boolean(payload && (payload.registry_run_id || payload.run_id));
+  const isPlan = Boolean(
+    payload && !hasRun && (payload.plan_checksum || payload.readiness) && (payload.command || payload.command_argv)
+  );
+  const kind = isPlan ? "plan" : "run";
+  const status = isPlan
+    ? payload?.readiness?.ok === false
+      ? "blocked"
+      : "ready"
+    : hasRun
+      ? stringValue(payload?.status) || "running"
+      : phase === "preparing"
+        ? "preparing"
+        : "starting";
+  const statusView = ngsStatusView(status);
+  const execution = ngsExecutionModel(payload?.execution);
+  const title =
+    stringValue(payload?.display_name) ||
+    stringValue(input.display_name) ||
+    (kind === "plan" ? "NGS 执行计划" : "NGS 运行");
+  const id =
+    stringValue(payload?.registry_run_id) ||
+    stringValue(payload?.run_id) ||
+    stringValue(payload?.plan_id) ||
+    stringValue(input.plan_id) ||
+    "";
+  const model = {
+    kind,
+    phase,
+    status,
+    statusView,
+    title,
+    id,
+    runId: stringValue(payload?.registry_run_id) || stringValue(payload?.run_id),
+    planId: stringValue(payload?.plan_id) || stringValue(input.plan_id),
+    checksum: stringValue(payload?.plan_checksum),
+    engine: stringValue(payload?.engine) || stringValue(input.engine) || (kind === "plan" ? "snakemake" : ""),
+    startedAt: stringValue(payload?.started_at),
+    target: stringValue(payload?.target?.target_id) || stringValue(input.target) || "local",
+    cwd: stringValue(payload?.cwd) || stringValue(input.cwd),
+    runDir: stringValue(payload?.run_dir),
+    command: Array.isArray(payload?.command_argv)
+      ? payload.command_argv
+      : Array.isArray(payload?.command)
+        ? payload.command
+        : Array.isArray(input.command)
+          ? input.command
+          : [],
+    timeoutMinutes: numberValue(payload?.timeout_minutes) ?? numberValue(input.timeout_minutes),
+    pid: numberValue(payload?.pid),
+    returncode: numberValue(payload?.returncode),
+    failureSummary: stringValue(payload?.failure_summary),
+    warnings: Array.isArray(payload?.warnings) ? payload.warnings.map(String) : [],
+    blockers: Array.isArray(payload?.readiness?.blockers) ? payload.readiness.blockers.map(String) : [],
+    readinessOk: payload?.readiness?.ok !== false,
+    logTail: typeof payload?.log_tail === "string" ? payload.log_tail : "",
+    latest: ngsLastLogLine(payload?.log_tail),
+    execution,
+    revision: Number.isFinite(payload?.revision) ? payload.revision : null,
+    canPoll: kind === "run" && !statusView.terminal && Boolean(id || input.plan_id),
+  };
+  return model;
+}
+
+/**
+ * 合并一次轮询返回。服务端 payload 是权威的，但只覆盖它确实提供的字段；
+ * revision 更旧的结果直接忽略（与 Codex 的 revision guard 一致）。
+ */
+function ngsMergeRun(model, payload, args) {
+  if (!payload || typeof payload !== "object") return model;
+  if (payload.ok === false) return model;
+  const next = { ...model };
+  if (Number.isFinite(payload.revision) && Number.isFinite(model.revision) && payload.revision < model.revision) {
+    return model;
+  }
+  const rebuilt = ngsBuildModel(args, payload, "result");
+  rebuilt.revision = Number.isFinite(payload.revision) ? payload.revision : model.revision;
+  return rebuilt;
+}
+// NGS 运行卡片 —— 「计划评审 + 运行监控」的对话内卡片（tool.call.toolview 键控视图）。
+//
+// 视觉/信息结构对齐 Codex NGS Analysis Workbench 的 inline App：
+//   标题 + 状态徽标 → 计划/运行事实（Compute target、Latest）→ Process activity
+//   （Observed progress / Latest observed / Task attempts + 过程节点 + attempts 表）→ 明细折叠区。
+// 差别：这里是 DSH 原生 React 卡片（不是 MCP App iframe），样式全部吃 --dsw-alias-* 主题变量；
+// 运行中每 2.5s fetch 宿主 REST 路由（engines/ngs-run-ui.mjs），与 ngs_observe 同一份 payload。
+//
+// 注册：apply() 里把 wire tool 名 "ngs_plan" / "ngs_run" 注入 tool.call.toolview。
+// 数据模型（纯函数）在 ngs-model.js。
+
+const NGS_CSS = `
+.ngs-card{box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:10px;font-size:13px;color:var(--dsw-alias-label-primary);max-width:100%}
+.ngs-head{display:flex;align-items:center;gap:8px;min-width:0}
+.ngs-title{font-size:14px;font-weight:500;line-height:22px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ngs-chip{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:5px;font-size:11px;line-height:16px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;padding:1px 8px;color:var(--dsw-alias-label-secondary)}
+.ngs-chip[data-tone=success]{color:var(--dsw-alias-state-success-primary);border-color:currentColor}
+.ngs-chip[data-tone=danger]{color:var(--dsw-alias-state-error-primary);border-color:currentColor}
+.ngs-chip[data-tone=warning]{color:var(--dsw-alias-state-warn-primary);border-color:currentColor}
+.ngs-chip[data-tone=info]{color:var(--dsw-alias-brand-primary);border-color:currentColor}
+.ngs-dot{width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.ngs-card[data-running=true] .ngs-dot{animation:ngs-pulse 1.2s ease-in-out infinite}
+@keyframes ngs-pulse{0%,100%{opacity:.35}50%{opacity:1}}
+.ngs-sub{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--dsw-alias-label-tertiary)}
+.ngs-sub code{font-family:ui-monospace,Menlo,monospace;font-size:11px}
+.ngs-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:6px 18px}
+.ngs-fact{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ngs-fact-k{font-size:11px;color:var(--dsw-alias-label-tertiary)}
+.ngs-fact-v{font-size:12px;color:var(--dsw-alias-label-primary);line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ngs-fact-v code{font-family:ui-monospace,Menlo,monospace;font-size:11px}
+.ngs-panel{border-top:1px solid var(--dsw-alias-border-l1);padding-top:8px;display:flex;flex-direction:column;gap:8px}
+.ngs-panel-head{font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary)}
+.ngs-dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 18px;margin:0}
+.ngs-dl>div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ngs-dl dt{font-size:11px;color:var(--dsw-alias-label-tertiary);margin:0}
+.ngs-dl dd{font-size:13px;line-height:20px;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ngs-rail{list-style:none;display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0}
+.ngs-rail li{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;padding:2px 9px;font-size:11px;color:var(--dsw-alias-label-secondary)}
+.ngs-rail li[data-state=running] .ngs-dot{color:var(--dsw-alias-brand-primary)}
+.ngs-rail li[data-state=completed] .ngs-dot{color:var(--dsw-alias-state-success-primary)}
+.ngs-rail li[data-state=failed] .ngs-dot{color:var(--dsw-alias-state-error-primary)}
+.ngs-table-wrap{overflow-x:auto;border:1px solid var(--dsw-alias-border-l1);border-radius:8px}
+.ngs-table{width:100%;border-collapse:collapse;font-size:12px}
+.ngs-table th,.ngs-table td{text-align:left;padding:5px 10px;border-bottom:1px solid var(--dsw-alias-border-l1);white-space:nowrap}
+.ngs-table thead th{font-weight:500;color:var(--dsw-alias-label-tertiary);background:var(--dsw-alias-bg-module-platform)}
+.ngs-table tbody tr:last-child th,.ngs-table tbody tr:last-child td{border-bottom:0}
+.ngs-table tbody th{font-weight:400;color:var(--dsw-alias-label-secondary)}
+.ngs-state{display:inline-flex;align-items:center;gap:5px;font-size:11px}
+.ngs-state[data-state=completed],.ngs-state[data-state=succeeded]{color:var(--dsw-alias-state-success-primary)}
+.ngs-state[data-state=failed]{color:var(--dsw-alias-state-error-primary)}
+.ngs-state[data-state=running]{color:var(--dsw-alias-brand-primary)}
+.ngs-state[data-state=cached]{color:var(--dsw-alias-label-tertiary)}
+.ngs-state[data-state=aborted],.ngs-state[data-state=unknown]{color:var(--dsw-alias-state-warn-primary)}
+.ngs-empty{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
+.ngs-warn{font-size:12px;line-height:18px;color:var(--dsw-alias-state-warn-primary)}
+.ngs-error{font-size:12px;line-height:18px;color:var(--dsw-alias-state-error-primary)}
+.ngs-pre{font-family:ui-monospace,Menlo,monospace;font-size:11px;line-height:1.5;background:var(--dsw-alias-bg-module-platform);border-radius:8px;padding:8px 10px;margin:0;white-space:pre-wrap;word-break:break-all;max-height:220px;overflow:auto}
+.ngs-details summary{cursor:pointer;font-size:12px;color:var(--dsw-alias-label-secondary);outline:none}
+.ngs-details[open] summary{margin-bottom:6px}
+.ngs-footer{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);border-top:1px solid var(--dsw-alias-border-l1);padding-top:8px}
+.ngs-blockers{margin:0;padding-left:18px;font-size:12px;line-height:18px;color:var(--dsw-alias-state-warn-primary)}
+`;
+
+let ngsCssInjected = false;
+function ngsInjectCss() {
+  if (ngsCssInjected || typeof document === "undefined") return;
+  const tagId = "dsh-science/ngs-card.css";
+  if (!document.querySelector(`style[data-plugin-css="${tagId}"]`)) {
+    const tag = document.createElement("style");
+    tag.dataset.plugin = "dsh-science";
+    tag.dataset.pluginCss = tagId;
+    tag.textContent = NGS_CSS;
+    document.head.appendChild(tag);
+  }
+  ngsCssInjected = true;
+}
+
+function ngsBlockArgs(phase, block) {
+  const raw = phase === "result" ? block?.call?.argsRaw : block?.argsRaw;
+  return ngsParseJson(raw);
+}
+
+function ngsBlockResult(phase, block) {
+  if (phase !== "result" || !Array.isArray(block?.content)) return null;
+  for (const item of block.content) {
+    if (item && item.type === "text") {
+      const parsed = ngsParseJson(item.text);
+      if (parsed) return parsed;
+    }
+  }
+  return null;
+}
+
+function ngsFormatCommand(command) {
+  return command.map((part) => (/\s/.test(part) ? JSON.stringify(part) : part)).join(" ");
+}
+
+function ngsFact(label, value, mono) {
+  if (value === undefined || value === null || value === "") return null;
+  return h("div", { className: "ngs-fact" },
+    h("span", { className: "ngs-fact-k" }, label),
+    h("span", { className: "ngs-fact-v", title: String(value) }, mono ? h("code", null, String(value)) : String(value)),
+  );
+}
+
+function ngsStateCell(state) {
+  const label = String(state || "unknown");
+  return h("span", { className: "ngs-state", "data-state": label },
+    h("span", { className: "ngs-dot" }),
+    label,
+  );
+}
+
+function NgsExecutionPanel(model) {
+  const execution = model.execution;
+  if (!execution.available) {
+    return h("div", { className: "ngs-panel" },
+      h("div", { className: "ngs-panel-head" }, "Process activity"),
+      h("div", { className: "ngs-empty" }, execution.reason || "等待工作流运行时产生执行证据…"),
+    );
+  }
+  return h("div", { className: "ngs-panel" },
+    h("div", { className: "ngs-panel-head" }, "Process activity"),
+    h("dl", { className: "ngs-dl" },
+      h("div", null, h("dt", null, "Observed progress"), h("dd", null, execution.progressText)),
+      h("div", null, h("dt", null, "Latest observed"), h("dd", { title: execution.latestProcess }, execution.latestProcess)),
+      h("div", null, h("dt", null, "Task attempts"), h("dd", null, String(execution.attemptsTotal))),
+    ),
+    execution.processes.length
+      ? h("ol", { className: "ngs-rail", "aria-label": "运行时发现的 process" },
+          execution.processes.map((process) => {
+            const counts = process.counts || {};
+            const state = counts.running ? "running" : counts.failed ? "failed" : counts.completed || counts.cached ? "completed" : "queued";
+            return h("li", { key: process.name, "data-state": state, title: process.name },
+              h("span", { className: "ngs-dot" }),
+              h("span", null, process.label || process.name),
+            );
+          }),
+        )
+      : null,
+    execution.rows.length
+      ? h("div", { className: "ngs-table-wrap" },
+          h("table", { className: "ngs-table" },
+            h("thead", null, h("tr", null,
+              h("th", { scope: "col" }, "Process"),
+              h("th", { scope: "col" }, "Sample / shard"),
+              h("th", { scope: "col" }, "Duration"),
+              h("th", { scope: "col" }, "Peak memory"),
+              h("th", { scope: "col" }, "Status"),
+            )),
+            h("tbody", null, execution.rows.map((row) =>
+              h("tr", { key: row.key },
+                h("th", { scope: "row", title: row.process }, row.process),
+                h("td", { title: row.sampleOrShard }, row.sampleOrShard),
+                h("td", null, row.duration),
+                h("td", null, row.peakMemory),
+                h("td", null, ngsStateCell(row.state)),
+              ))),
+          ),
+        )
+      : h("div", { className: "ngs-empty" }, "执行证据已可读，但还没有完整任务记录（日志尚未 flush）。"),
+    execution.recordCount
+      ? h("details", { className: "ngs-details" },
+          h("summary", null, "Execution evidence"),
+          h("div", { className: "ngs-sub" }, `${execution.engine || "engine"} · ${execution.coverage || "native log"}`),
+          execution.evidencePath ? h("div", { className: "ngs-sub" }, h("code", null, execution.evidencePath)) : null,
+          h("div", { className: "ngs-sub" }, `records: ${execution.recordCount}${execution.attemptsTruncated ? "（attempts 已截断）" : ""}`),
+        )
+      : null,
+  );
+}
+
+function NgsPlanView(model) {
+  return h(React.Fragment, null,
+    model.blockers.length
+      ? h("ul", { className: "ngs-blockers" }, model.blockers.map((b, i) => h("li", { key: i }, b)))
+      : h("div", { className: "ngs-facts" },
+          ngsFact("Compute target", model.target, true),
+          ngsFact("工作目录", model.cwd, true),
+          ngsFact("引擎", model.engine || "snakemake"),
+          ngsFact("超时", model.timeoutMinutes ? `${model.timeoutMinutes} 分钟` : null),
+          ngsFact("Plan checksum", model.checksum, true),
+        ),
+    model.command.length
+      ? h("details", { className: "ngs-details" },
+          h("summary", null, "Exact command"),
+          h("pre", { className: "ngs-pre" }, ngsFormatCommand(model.command)),
+        )
+      : null,
+    h("div", { className: "ngs-footer" },
+      model.blockers.length
+        ? "计划已阻断：先让 agent 处理上面的 blocker，再创建新计划。"
+        : "只读 · 本卡不能授权或启动执行；下一步让 agent 调用 ngs_run（原生审批）按此计划精确启动。",
+    ),
+  );
+}
+
+function NgsRunView(model) {
+  const execution = model.execution;
+  return h(React.Fragment, null,
+    h("div", { className: "ngs-facts" },
+      ngsFact("Compute target", model.target, true),
+      ngsFact("Latest", model.latest || (model.logTail ? "" : "等待进程输出…")),
+      model.returncode !== null ? ngsFact("Return code", String(model.returncode)) : null,
+      model.runDir ? ngsFact("Run directory", model.runDir, true) : null,
+    ),
+    model.warnings.length
+      ? h("div", { className: "ngs-warn" }, model.warnings.join("；"))
+      : null,
+    model.failureSummary ? h("div", { className: "ngs-error" }, `失败：${model.failureSummary}`) : null,
+    NgsExecutionPanel(model),
+    h("details", { className: "ngs-details" },
+      h("summary", null, "Live execution record"),
+      h("dl", { className: "ngs-dl" },
+        h("div", null, h("dt", null, "Registry ID"), h("dd", null, h("code", null, model.runId || "—"))),
+        h("div", null, h("dt", null, "PID"), h("dd", null, model.pid ? String(model.pid) : "未记录")),
+        h("div", null, h("dt", null, "Started"), h("dd", null, model.startedAt || "—")),
+      ),
+      model.command.length
+        ? h(React.Fragment, null,
+            h("div", { className: "ngs-panel-head" }, "Approved command"),
+            h("pre", { className: "ngs-pre" }, ngsFormatCommand(model.command)),
+          )
+        : null,
+      model.logTail
+        ? h(React.Fragment, null,
+            h("div", { className: "ngs-panel-head" }, "Log tail"),
+            h("pre", { className: "ngs-pre" }, model.logTail),
+          )
+        : null,
+    ),
+    h("div", { className: "ngs-footer" },
+      execution.available ? "只读运行监控 · 每 2.5s 刷新；终态后停止轮询。" : "只读运行监控 · 等待执行证据。",
+    ),
+  );
+}
+
+function NgsCard(props) {
+  const phase = props.phase;
+  const block = props.block;
+  const args = React.useMemo(() => ngsBlockArgs(phase, block), [phase, block]);
+  const result = React.useMemo(() => ngsBlockResult(phase, block), [phase, block]);
+  const base = React.useMemo(() => ngsBuildModel(args, result, phase), [args, result, phase]);
+  const [polled, setPolled] = React.useState(null);
+  const view = React.useMemo(() => (polled ? ngsMergeRun(base, polled, args) : base), [base, polled, args]);
+  const cwd = props.cwd;
+
+  React.useEffect(() => {
+    if (!cwd) return undefined;
+    if (view.kind !== "run") return undefined;
+    if (view.statusView.terminal) return undefined;
+    const runId = view.runId;
+    const planId = view.planId;
+    if (!runId && !planId) return undefined;
+    let disposed = false;
+    let timer = null;
+    const query = runId
+      ? `id=${encodeURIComponent(runId)}`
+      : `plan=${encodeURIComponent(planId)}`;
+    const url = `/dsh-science/ngs/run?cwd=${encodeURIComponent(cwd)}&${query}`;
+    const tick = async () => {
+      try {
+        const res = await fetch(url, { credentials: "same-origin" });
+        if (!res.ok) return;
+        const payload = await res.json();
+        if (!disposed && payload && payload.ok !== false) setPolled(payload);
+      } catch {
+        /* 网络抖动：下一轮再试 */
+      }
+    };
+    void tick();
+    timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void tick();
+    }, 2500);
+    return () => {
+      disposed = true;
+      if (timer) clearInterval(timer);
+    };
+  }, [cwd, view.kind, view.runId, view.planId, view.statusView.terminal]);
+
+  const tone = view.statusView.tone;
+  const running = view.status === "running" || view.status === "starting";
+  return h("div", {
+    className: "ngs-card",
+    "data-kind": view.kind,
+    "data-tone": tone,
+    "data-running": running ? "true" : "false",
+    "data-tool": phase === "result" ? (block?.call?.name || "") : (block?.name || ""),
+  },
+    h("div", { className: "ngs-head" },
+      h("span", { className: "ngs-title", title: view.title }, view.title),
+      h("span", { className: "ngs-chip", "data-tone": tone },
+        h("span", { className: "ngs-dot" }),
+        view.statusView.label,
+      ),
+    ),
+    h("div", { className: "ngs-sub" },
+      view.id ? h("code", null, view.id) : (phase === "preparing" ? "准备中…" : null),
+      view.kind === "run" && view.planId && view.planId !== view.id ? h("span", null, `计划 ${view.planId}`) : null,
+    ),
+    view.kind === "plan" ? NgsPlanView(view) : NgsRunView(view),
+  );
+}
+
+/**
+ * Client 插件入口：注册两张键控工具卡片（ngs_plan / ngs_run）。
+ * @param {object} ctx dsh client root context
+ */
+function applyNgsCard(ctx) {
+  const slots = ctx.get("slots");
+  if (!slots) return;
+  ngsInjectCss();
+  const view = (props) => h(NgsCard, props);
+  slots.inject("tool.call.toolview", () => {
+    const disposers = [
+      slots.register({ name: "tool.call.toolview", key: "ngs_plan" }, view),
+      slots.register({ name: "tool.call.toolview", key: "ngs_run" }, view),
+    ];
+    return () => {
+      for (const dispose of disposers) if (typeof dispose === "function") dispose();
+    };
+  });
+}
+
+// 供 test/ngs-run.test.mjs 在不构建 bundle 的情况下校验纯函数契约
+const NGS_CARD_TEST_API = { NgsCard, ngsFormatCommand, ngsBlockArgs, ngsBlockResult, applyNgsCard };
 // dsh-science 远程主机配置 UI —— Client 源码（正式 client 插件）
 // 构建脚本 scripts/build-client-bundle.mjs 会把本文件包装为
 // __ModuleLoader__.load({ id, factory }) 格式的 bundle（lib/client.js）。
@@ -6106,6 +8380,11 @@ function apply(ctx) {
   applyAside(ctx)
   applyAsideTree(ctx)
   applyAsidePanel(ctx)
+  // NGS 运行卡片：tool.call.toolview 键控视图（ngs_plan / ngs_run），运行中轮询
+  // /dsh-science/ngs/run（engines/ngs-run-ui.mjs），数据模型见 ngs-model.js
+  applyNgsCard(ctx)
+  // 全局搜索：⌘⇧K 浮层（shell.overlay）+ 侧栏「全局搜索」行，来自 global-search.js
+  applyGlobalSearch(ctx)
 }
 
 // 构建脚本会把 `module.exports = plugin` 追加到包装末尾（factory 内导出）。
@@ -6116,6 +8395,8 @@ plugin._sidebarTest = sbTest
 plugin._asideTest = asTest
 // 「找到项目」头部按钮的槽位契约（无 DOM），供 test/sidebar-client.test.mjs 复用
 plugin._findSessionTest = findSessionTest
+// 全局搜索的纯函数与契约（无 DOM），供 test/global-search.test.mjs 复用
+plugin._globalSearchTest = gsTest
 		//#endregion
 		module.exports = plugin;
 		return module.exports;

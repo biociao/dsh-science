@@ -131,15 +131,15 @@ ok("sbNormalizePins 缺字段补空串", pins[1].path === "" && pins[1].title ==
 // ── 3b. 「找到项目」：轮转顺序 + 侧栏行动作 ─────────────────────────
 console.log("\n== 3b. 「找到项目」==");
 ok("导出 sbFindNextSection", typeof t.sbFindNextSection === "function");
-ok("轮转顺序为 pinned → workspace → recents", Array.isArray(t.sbFindSections) && t.sbFindSections.join(",") === "pinned,workspace,recents");
-ok("首击（无上次）落到置顶", t.sbFindNextSection("", ["pinned", "workspace", "recents"]) === "pinned");
-ok("置顶之后 → 工作区", t.sbFindNextSection("pinned", ["pinned", "workspace", "recents"]) === "workspace");
-ok("工作区之后 → 最近", t.sbFindNextSection("workspace", ["pinned", "workspace", "recents"]) === "recents");
-ok("最近之后回到置顶（循环）", t.sbFindNextSection("recents", ["pinned", "workspace", "recents"]) === "pinned");
-ok("跳过不存在的栏（无置顶 → 工作区）", t.sbFindNextSection("", ["workspace", "recents"]) === "workspace");
-ok("跳过不存在的栏（无置顶/工作区 → 最近）", t.sbFindNextSection("", ["recents"]) === "recents");
+ok("轮转顺序为 recents → pinned → workspace（与侧栏自上而下一致）", Array.isArray(t.sbFindSections) && t.sbFindSections.join(",") === "recents,pinned,workspace");
+ok("首击（无上次）落到最近", t.sbFindNextSection("", ["recents", "pinned", "workspace"]) === "recents");
+ok("最近之后 → 置顶", t.sbFindNextSection("recents", ["recents", "pinned", "workspace"]) === "pinned");
+ok("置顶之后 → 工作区", t.sbFindNextSection("pinned", ["recents", "pinned", "workspace"]) === "workspace");
+ok("工作区之后回到最近（循环）", t.sbFindNextSection("workspace", ["recents", "pinned", "workspace"]) === "recents");
+ok("跳过不存在的栏（无最近 → 置顶）", t.sbFindNextSection("", ["pinned", "workspace"]) === "pinned");
+ok("跳过不存在的栏（无最近/置顶 → 工作区）", t.sbFindNextSection("", ["workspace"]) === "workspace");
 ok("无可用栏返回 null", t.sbFindNextSection("", []) === null && t.sbFindNextSection("pinned", []) === null);
-ok("未知 lastKind 从置顶重新开始", t.sbFindNextSection("bogus", ["workspace", "recents"]) === "workspace");
+ok("未知 lastKind 从最近重新开始", t.sbFindNextSection("bogus", ["pinned", "workspace"]) === "pinned");
 
 // 工作区反查/嵌套（cwd 兜底与祖先展开的纯函数）
 ok("sbNormalizePathKey 去尾斜杠 + 统一分隔符", t.sbNormalizePathKey("/a/b/") === "/a/b" && t.sbNormalizePathKey("C:\\x\\y") === "C:/x/y");
@@ -198,12 +198,60 @@ ok("最近会话经 uiWorkspace.openSession 打开", bundle.includes("uiWorkspac
 ok("编辑项目对话框与目录选择存在", bundle.includes("openEditDialog") && bundle.includes("dshsci-edit-path") && bundle.includes("pickDirectory"));
 // 「找到项目」：侧栏「更多」下方的一行动作 + 侧栏定位/高亮（置顶 → 工作区 → 最近 轮转）。
 ok("bundle 含「找到项目」侧栏行动作", bundle.includes("找到项目") && bundle.includes("dshsci-find-nav") && bundle.includes('data-dshsci-act", "find-session"'));
-ok("bundle 挂到原生 panelList 末尾（「更多」下方）", bundle.includes('class*="_panelList"') && bundle.includes("lastElementChild !== findNavEl"));
+ok("bundle 挂到原生 panelList 末尾（「更多」下方）", bundle.includes('class*="_panelList"') && bundle.includes("list.appendChild(findNavEl)"));
+ok("bundle 支持在「找到项目」下方追加行（全局搜索）", bundle.includes("findNavRegisterExtra") && bundle.includes("findNavExtras"));
 ok("bundle 不再注册会话头部动作", !bundle.includes('conversation.session.header.actions'));
 ok("bundle 含侧栏定位高亮样式与三栏锚点", bundle.includes("dshsci-find-hit") && bundle.includes("dshsci-pinned-session") && bundle.includes('data-row-key="session:') && bundle.includes("dshsci-recent-row"));
 ok("bundle 暴露 sbFindSessionApi 给头部按钮", bundle.includes("sbFindSessionApi") && bundle.includes("locateNext"));
 // 回归护栏：启动时的 pins 读取若慢返回，不能覆盖用户刚完成的 pin/unpin（否则表现为点一次不生效、再点一次才生效）。
 ok("置顶写入防过期快照覆盖", bundle.includes("pinsRevision") && bundle.includes("mutatePins") && bundle.includes("fetchPins"));
+// 回归护栏：注入的 section 标题与置顶/最近行必须跟随宿主左侧栏的继承内缩变量，
+// 否则 DSH 改版后「置顶 / 最近」的 caret、图标、标题会比原生「工作区」整体左移 4~8px。
+ok("标题/行起始内缩使用宿主 --dsh-sidebar-row-padding", (bundle.match(/padding-left:var\(--dsh-sidebar-row-padding,/g) || []).length >= 4);
+ok("注入标题正文与原生 .sectionLabel 同步 -1px 光学左移", bundle.includes(".dshsci-section-label{position:relative;left:-1px}") && bundle.includes('class="dshsci-section-label"'));
+// 会话行的展开水位提示与标题列对齐（行内缩 + 16px 状态位 + 6px 间距）。
+ok("「展开其余 N 个会话」与置顶会话标题同列", bundle.includes("padding-left:calc(var(--dsh-sidebar-row-padding,8px) + 16px + 6px)"));
+// 回归护栏：中段标题吸顶常驻（上下滚动只滚项目/会话列表，标题不滚走）。
+// 注入的两个 section 必须 display:contents，否则 sticky 的包含块只有自身高度，一滚出该段标题就消失。
+ok("注入 section 用 display:contents 扩大 sticky 包含块",
+  bundle.includes('[data-dshsci-section="pinned"]:not(.is-hidden)')
+  && bundle.includes('[data-dshsci-section="recents"]:not(.is-hidden){display:contents}')
+  && bundle.includes('[data-dshsci-section="recents"] > *{flex:0 0 auto;min-height:0}'));
+ok("三行标题 sticky 吸顶（最近 top:0 / 置顶 top:36px / 工作区 top:72px）",
+  bundle.includes('> .dshsci-section-head{top:0;z-index:6}')
+  && bundle.includes('> .dshsci-section-head{top:36px;z-index:5}')
+  && bundle.includes("position:sticky;top:72px"));
+ok("吸顶标题铺底 + 滚动内边距（内容滚到标题底下不重叠）", bundle.includes("background:var(--dsw-specific-sidebar-fill,var(--dsw-alias-bg-base,#1b1b1c))")
+  && bundle.includes("background:var(--dsw-alias-bg-layer-3,#353638)")
+  && bundle.includes("scroll-padding-top:108px"));
+// 回归护栏：吸顶标题必须不透明。半透明铺底会让下面滚过的行透出来；backdrop-filter 在滚动
+// 容器里还会把虚化区域画到标题框外（表现为整片发灰），所以两者都不允许出现在吸顶样式里。
+ok("吸顶标题不透明（不允许 backdrop-filter / 半透明铺底）", !bundle.includes("backdrop-filter:")
+  && !bundle.includes("-webkit-backdrop-filter:") && !bundle.includes("color-mix(in srgb,var(--dsw-specific-sidebar-fill,#1b1b1c) 72%"));
+ok("原生「工作区」标题吸顶时清掉 margin-top:2px（不留缝）", bundle.includes('[data-dshsci-browser="1"] > [class*="_sectionHeader"]{margin-top:0}'));
+// 回归护栏：DSH 0.2.2 把「插件 / 自动化任务 / 更多」导航也放进了外壳滚动视口（scrollArea），
+// 并且给「工作区」区块单独绑定滚动 → 页面上出现「两种滚动模式」、导航会跟着滚走。
+// 插件必须接管视口：导航固定、只让中段一个容器滚，并拦掉 shell 的 handoff wheel 监听。
+ok("0.2.2 视口模式：外壳 scrollArea 改成固定列、只让中段滚", bundle.includes('[data-dshsci-viewport="1"]{display:flex!important')
+  && bundle.includes('[data-dshsci-viewport="1"] > [data-dshsci-region="1"]{flex:1 1 auto!important;min-height:0!important}')
+  && bundle.includes('_scrollArea'));
+ok("0.2.2 视口模式：取消区块限高与区块内部滚动（避免第二个滚动条）", bundle.includes("max-height:none!important;overflow:visible")
+  && bundle.includes("overflow-y:visible!important"));
+ok("0.2.2 视口模式：capture 拦掉外壳 handoff wheel（中段/导航分别处理）", bundle.includes('addEventListener("wheel", onViewportWheel, { capture: true, passive: false })')
+  && bundle.includes("findShellViewport")
+  && bundle.includes("event.stopPropagation()"));
+// 回归护栏：滚到下方时标题不能消失。工作区区块根节点 display:contents 把标题的
+// sticky 包含块扩到整个中段（折叠 / 滚过工作区内容后仍钉在 72px）。
+ok("0.2.2 视口模式：工作区标题常驻（root display:contents + 三行标题各钉其位）",
+  bundle.includes('[data-dshsci-viewport="1"] [data-dshsci-browser="1"]{display:contents!important}')
+  && bundle.includes('[data-dshsci-viewport="1"] [data-dshsci-scroll="1"]{scroll-padding-top:108px}'));
+// 「最近」移到「置顶」上方：挂载顺序必须是 最近 → 置顶 → 工作区（原生浏览区）。
+ok("最近 section 插在置顶 section 之前", bundle.includes('region.insertBefore(state.recentsEl, state.pinnedEl)')
+  && bundle.includes("region.insertBefore(state.pinnedEl, wrapper)"));
+// 「最近」默认 5 条 + 「展开更多」每次 +5。
+ok("最近默认展示 5 条并提供「展开更多」", bundle.includes("const RECENTS_WATERMARK = 5")
+  && bundle.includes('data-dshsci-act="recents-more"') && bundle.includes(">展开更多</button>")
+  && bundle.includes("recents.slice(0, Math.max(RECENTS_WATERMARK, state.recentsWatermark))"));
 const pkgJson = JSON.parse(readFileSync(path.join(pkg, "package.json"), "utf8"));
 ok("package.json exports[\"./client\"] 指向 bundle", pkgJson?.exports?.["./client"] === "./client/remote-hosts-ui/lib/client.js");
 ok("dsh.client 声明保留 web platform", pkgJson?.dsh?.client?.platform === "web");

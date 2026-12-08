@@ -256,6 +256,11 @@ function apply(ctx) {
   applyAside(ctx)
   applyAsideTree(ctx)
   applyAsidePanel(ctx)
+  // NGS 运行卡片：tool.call.toolview 键控视图（ngs_plan / ngs_run），运行中轮询
+  // /dsh-science/ngs/run（engines/ngs-run-ui.mjs），数据模型见 ngs-model.js
+  applyNgsCard(ctx)
+  // 全局搜索：⌘⇧K 浮层（shell.overlay）+ 侧栏「全局搜索」行，来自 global-search.js
+  applyGlobalSearch(ctx)
 }
 
 // 构建脚本会把 `module.exports = plugin` 追加到包装末尾（factory 内导出）。
@@ -266,3 +271,5 @@ plugin._sidebarTest = sbTest
 plugin._asideTest = asTest
 // 「找到项目」头部按钮的槽位契约（无 DOM），供 test/sidebar-client.test.mjs 复用
 plugin._findSessionTest = findSessionTest
+// 全局搜索的纯函数与契约（无 DOM），供 test/global-search.test.mjs 复用
+plugin._globalSearchTest = gsTest
