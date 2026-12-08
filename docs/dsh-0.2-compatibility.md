@@ -42,6 +42,59 @@ node scripts/build-preset-bundles.mjs
 node scripts/build-preset-bundles.mjs --check
 ```
 
+### 0.2.2-rc.2：侧栏滚动改为「外壳视口 + 区块 handoff」
+
+0.2.2 的 `ui-sidebar` 把「插件 / 自动化任务 / 更多」导航行也放进了外壳自己的滚动视口
+（`SidebarRoot` 的 `scrollRegion > scrollArea`，`scrollArea` 是 `overflow:hidden auto` 的 grid），
+`regionArea` 退化为 grid 区域（`grid-area:4/2`）；`ui-workspace` 的 `WorkspaceBrowser` 把根节点
+限高成 `max-height:100cqh`，`listArea` 自成一个滚动容器，并通过 `sidebar.workspaces` 的
+`hookContext.useSectionScroller().bindScrollerRef` 与外壳的 `createScrollHandoff` 配合：
+向下滚先滚走导航、再滚区块；向上滚先让区块回到顶部、导航再出现。
+
+影响：导航会跟着滚走，页面上同时存在「视口」和「区块列表」两个滚动条（用户看到的就是
+「两种滚动模式」）；注入的置顶 / 最近 section 只被外壳视口带着滚，`regionArea` 上的吸顶逻辑
+失效。
+
+处理（`client/remote-hosts-ui/src/sidebar.js`）：
+
+- 检测祖先 `_scrollArea`（`findShellViewport`），给它加 `data-dshsci-viewport="1"`：外层改成
+  固定 flex 列（`display:flex` + `overflow:hidden`），导航行留在顶部；
+- `regionArea` 加 `data-dshsci-region="1"`，成为唯一滚动容器（`flex:1` + `overflow-y:auto`），
+  同时取消 `WorkspaceBrowser` 的 `max-height:100cqh` 与 `listArea` 的内部滚动；
+- 在视口上用 capture 阶段的 `wheel` 监听拦掉 shell 的 handoff（否则它 `preventDefault` 后只滚
+  「视口 + 区块」，中段收不到滚轮）：中段内部的滚轮只 `stopPropagation` 交给浏览器原生滚动，
+  固定导航行上的滚轮手动转发给中段；
+- 「工作区」标题常驻：工作区根节点在视口模式下改 `display:contents`，把标题的 sticky 包含块
+  从「工作区自身那一小段」扩到整个中段——否则工作区折叠（只剩 36px 标题）或内容滚过去之后，
+  标题会跟着滚出/被「最近」标题顶掉（用户反馈的「工作区消失」）；「最近」标题相应改钉 `top:72px`，
+  叠在「工作区」下方，顶部固定区变成「置顶 0 / 工作区 36 / 最近 72」三行。
+
+兼容：0.2.1 的 `regionArea` 本身就是滚动容器、没有 `_scrollArea`，插件保持旧逻辑；后续 DSH
+若改类名，需要同步 `findShellViewport` 与 `SIDEBAR_CSS` 里的选择器。
+
+本机实测：`0.2.2-rc.3` 的 `ui-sidebar` / `ui-workspace` 仍是同一套 `scrollRegion > scrollArea >
+panelList + regionArea` 结构（`_scrollArea`、`_regionArea`、`data-sidebar-scrollport` 都在），
+插件在 rc.2 / rc.3 上行为一致；DOM 结构由从安装包 `app.asar` 里抽出的真实 shell CSS + 同结构
+fixture 复核（导航/置顶/工作区/最近固定，仅中段滚动）。
+
+### 0.2.2：ToolRuntime `execute` 改成批处理入参（影响 verify-* 探针，不影响插件）
+
+`0.2.2-rc.5` 的 `@deepseek-ai/dsh-tools` 把 `ctx.tools.execute` 的入参从「单次调用」
+（`{ name, arguments, agent, callId, signal }` → `{ isError, value }`）改成「一批原始调用」
+（`{ calls: [{ id, name, arguments }], agent, signal }` → 逐调用结算），内部
+`executeToolBatch(input)` 直接读 `input.calls.map`。
+
+- **影响**：本仓库的运行时探针（`test/runtime-probe.mjs`，由 `test/verify-bundle.sh` 与
+  `test/verify-preset-install.sh` 拉起）仍用旧形参，因此在 `0.2.2-rc.5` 上会在第一次工具
+  调用就抛 `ToolBatchExecutionError`（底层是 `undefined.map`）。CI 与发布门禁钉的是
+  `0.2.0-rc.2`，不受影响。
+- **不影响插件本体**：`0.2.2-rc.5` 下 bundle 正常挂载、工具正常注册并执行 —— 已在真实
+  运行时实跑 `ngs_list`（返回 `{ok:true,count:0}`）与 `report_plan`（返回 8 个页面与数据源
+  计数）。探针的双版本兼容（按 `calls` 是否存在分流）留作后续改动，避免在发布前动门禁脚本。
+- **0.2.2 还移除了 `@deepseek-ai/dsh-tool-subagent-control/list-agents` 子路径**：两个
+  preset 里对应的 `tool-subagent-list-agents` 行已删除（保留会令 presets「never started」，
+  0.2.2 下运行时探针的 `preset.broken` 会直接报出来）。
+
 ## 从旧版安装迁移
 
 若安装完整 profile bundle，更新到包含本次修复的包或 checkout，再重新执行

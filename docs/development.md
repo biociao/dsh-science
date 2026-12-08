@@ -84,17 +84,20 @@
 
 ### F. 测试与发布
 
-28. **测试未挂真实运行时**：smoke-test 用假 `exec` 对象直调工具（L26）；verify-bundle
-    只验证"组合合入 + apply 不报错"（test/verify-bundle.sh 6/6），没有真实 agent
-    会话端到端跑循环。
-29. **无并发/大文件/快照测试**；23 项断言偏"路径存在/字符串包含"。
-30. **发布未自动化**：v0.1.0 无 CI（GitHub Actions）、无 semantic-release；hub 收录
-    还是申请草稿（docs/hub-application.md）。
-31. **dsh 版本兼容未锁定**：无 peerDependencies/engines 声明对 dsh 的约束。
-    已缓解（v0.3.0）：CI 钉版 `0.1.5-rc.1`、`scripts/validate-presets.mjs` 用真实 dsh
-    的插件 schema 逐行校验两个 preset 的 config、`verify-bundle.sh` 增加「boot 未起来
-    即失败」断言 + preset schema 门禁。仍未覆盖：dsh 运行时 API 漂移（工具 exec 结构、
-    `ctx.llm.stream` 参数）只在真机跑一次，没有自动化回归。
+28. **仍缺「真实模型会话」端到端**：`smoke-test` 用假 `exec` 对象直调工具；
+    `test/runtime-probe.mjs` 已在隔离 profile 里起真实 DSH、调用工具与 HTTP 路由
+    （由 `verify-bundle.sh` 第 6 步拉起），但不驱动真实模型的多轮对话，LLM 侧仍是 mock。
+29. **大文件与快照测试**：并发 / 锁 / 原子写已由 `scripts/stability-test.mjs` 覆盖
+    （并行保存、丢失更新回归、锁超时、死锁 soak、20 轮压力）；仍缺 >1GB 流式哈希与
+    manifest 快照测试。
+30. **发布已自动化，但无版本推导**：`ci.yml` / `release.yml` 已覆盖测试、bundle-verify、
+    pack、npm publish 与 GitHub Release（tag 触发）；版本号仍由人工改 `package.json`，
+    没有 semantic-release 式的提交推导；hub 收录仍是申请草稿（docs/hub-application.md）。
+31. **dsh 版本兼容**：`package.json` 已声明 `peerDependencies` 范围
+    （`>=0.2.0-rc.2 <0.3.0`）；CI 钉版 `0.2.0-rc.2`、`scripts/validate-presets.mjs`
+    用真实 dsh 的插件 schema 逐行校验两个 preset 的 config、`verify-bundle.sh` 有
+    「boot 未起来即失败」断言 + preset schema 门禁。仍未覆盖：dsh 运行时 API 漂移
+    （工具 exec 结构、`ctx.llm.stream` 参数）只在固定版本上验证，没有跨版本矩阵。
 
 ## 二、开发方向（按优先级）
 
@@ -174,6 +177,10 @@ P2（core 抽取 + 工具补全 + 技能可执行化 + CLI）         → v0.2.0
 > 说明：迁移在**加载时**应用、在**下次写入**时持久化到磁盘（避免只读操作产生写副作用）。
 > 技能可执行化（方向 13）、CLI（14）、git 集成（15）、领域解耦（16）、CI/自动发版（19）尚未实施，属后续版本。
 
+> 说明：以下 `v0.3.0` / `v0.3.1` / `v0.4.0` / `v0.5.0` 小节是**开发里程碑记录**，这些版本号
+> 从未单独打 tag 或发布；它们的内容全部随 `v0.2.1` 一次发布（见
+> [release-notes-v0.2.1.md](release-notes-v0.2.1.md)）。保留原编号是为了让提交历史与实现记录对得上。
+
 ## v0.3.0：独立自动评审引擎（对齐 Claude Science 的 reviewer agent）
 
 评审从"主 agent 自觉执行的技能流程"升级为 HOST 平面的独立引擎
@@ -246,3 +253,76 @@ registered variables: provider, model` —— 会话完全无法对话。
 - **生效**：preset 定义在 profile 启动时组装，改完必须重启 DSH（桌面端退出重开），
   已在运行的会话不会自动恢复。
 
+
+## v0.4.0：多项目管理 / 路线图质量闸门 / NGS 运行卡片 / 题外话
+
+完整发布说明见 [release-notes-v0.2.1.md](release-notes-v0.2.1.md)。相对 v0.2.0 新增
+16 个宿主引擎与 6 个浏览器内视图/面板（含本项目报告与全局搜索）；`0.3.x` / `0.4.0` /
+`0.5.0` 是开发中的版本号，未单独打 tag，内容一并随 `v0.2.1` 发布。
+
+- **科研工作台**：`engines/workbench.mjs`（5 个 `research_workbench` / `research_project_*`
+  工具）+ `engines/workbench-ui.mjs`（`/dsh-science/workbench/*`）。注册表
+  `<工作台根>/.dsh/workbench.json`，实时聚合各项目的阶段 / 假设与实验分布 / 工件 /
+  待处理评审 / 远程作业 / 最近活跃；生命周期状态与 `research-manifest.json` 的
+  `project.status` 分离（缺省由清单推导）。
+- **技术路线图 + 质量闸门**：`engines/roadmap.mjs` / `roadmap-ui.mjs` 新增
+  `roadmap_validate`（draft / standard / showcase 三档、19 个诊断码、稳定 code +
+  severity + subject + fix），AI 生成改为「生成 → 校验 → 回灌修复（`ai.repairRounds`，
+  默认 2，无改进即停）→ 0 error 才 passed」，`ai.gate: warn|block` 决定不达标时是否落盘；
+  悬空边不再静默丢弃，读取时记入不可枚举的 `doc.invalidEdges`，由 validate 报出。
+- **NGS 运行卡片**：`engines/ngs-run.mjs`（`ngs_plan` / `ngs_run` / `ngs_observe` /
+  `ngs_cancel` / `ngs_list`）、`engines/ngs-observation.mjs`（Snakemake 原生日志 →
+  `ExecutionObservation` schema_version=1）、`engines/ngs-run-ui.mjs`（`GET
+  /dsh-science/ngs/{run,list}`）。计划冻结 plan_id + sha256，`ngs_run` 是唯一执行入口
+  （校验 checksum + 原生审批 + 本地 detached / SSH 启动），注册表在
+  `<项目根>/.dsh/ngs/`；卡片 `client/remote-hosts-ui/src/ngs-{model,card}.js` 每 2.5s
+  轮询、终态停表。
+- **题外话（Aside）**：`engines/aside.mjs` 增加 ephemeral / kept 生命周期与 `keep`
+  端点、summary 合并内存线程；客户端新增 `aside-panel.js`（右栏 tab、会话菜单、⌘⇧S、
+  线程切换 / 临时-保留标签），便签增加「在旁支打开」。
+- **Codex 式侧栏**：置顶 → 工作区 → 最近三段、编辑项目（改名 / 换绑定目录）、
+  「找到项目」轮转定位、三行标题吸顶常驻、内缩走 `--dsh-sidebar-row-padding`；检测到
+  DSH 0.2.2 的 `_scrollArea` 时接管外壳视口（导航固定、中段唯一滚动容器、capture 阶段
+  拦掉 scroll handoff），0.2.1 保持旧逻辑。
+- **Biomni 模式**：`biomni-registry` / `biomni-retriever` / `biomni-plan` / `biomni-reflect`
+  四个零依赖引擎 + 10 个工具 + `preset-biomni/`（检索增强规划 + 代码优先执行 + 反思自批判）。
+- **修复**：0.2.1-rc.3 的 `{{cwd}}` 严格插值导致两个 preset 无法对话（删除引用 + 独立
+  回归门禁）；题外话每轮「模型没有返回内容」（补线程级伪 sessionId 满足网关会话头、
+  检查 `finish.reason` 回传真实失败、`reasoningEffort` 仅在模型支持时转发）；置顶首次
+  点击不生效（pins revision 守卫）；侧栏中段无法滚动 / 下方项目被裁切（中段单一滚动容器）；
+  置顶行题外话树与主题跳转；左栏题外话树不显示（summary 数组解析）；构建 bundle 时剥掉
+  源文件行首 `export`（多个新源文件共享同一 factory 作用域）。
+- **测试**：`npm test` 11 个套件约 960 项断言 + preset 变量门禁全绿，新增
+  `test/preset-prompt-variables.test.mjs`（门禁）、`test/ngs-run.test.mjs`（53）、
+  `test/aside.test.mjs`（68）、`test/sidebar-client.test.mjs` / `test/sidebar-ui.test.mjs`
+  扩充（86 / 65）、`test/roadmap.test.mjs` 扩充到 232；`test/runtime-probe.mjs` 增加
+  真实 DSH 的 `ngs_plan` / `ngs_list` 与 `GET /dsh-science/ngs/list` 探针；
+  `test/verify-bundle.sh` 增加 `science-ngs-run` / `science-ngs-run-ui` 挂载断言。
+
+## v0.5.0 · 项目报告（Quarto）
+
+- **引擎**：`engines/quarto-report.mjs`（零第三方依赖，共享 `core.mjs`），三个工具：
+  `report_plan`（只读预演）、`report_build`（生成 `reports/` 下的 `_quarto.yml` /
+  `styles.css` / 多页 qmd / `report.json`，并调用 `quarto render` 产出 `_site/` 多页 HTML）、
+  `report_status`（构建状态 + 源数据 stale 检测）。
+- **数据来源**：`research-manifest.json`（问题/假设/实验/循环/评审）、`artifacts/*/artifact.json`
+  与 `artifacts/artifacts.json`、`reviews/Rnn/report.md`、`.dsh/roadmap.json`（复用
+  `renderMermaid` / `progressOf`）、`.dsh/ngs/runs.json`、`envs/`、`manuscript/`、`experiments/`。
+  报告只读，不回写研究状态。
+- **页面**：概览 / 研究问题与循环 / 假设 / 实验 / 工件与溯源 / 评审 / 方法与可复现性 /
+  技术路线图（有数据时）/ 分析运行（有数据时）；导航 + 右侧 TOC + 搜索 + 图片画廊。
+- **人写摘要**：`summary` / `conclusion` 参数（持久化到 `report.json`，未传时沿用）或
+  `reports/narrative.md`（永不覆盖）；都没有时给自动摘要并标注来源。
+- **Quarto 集成**：按 `config.quartoPath → QUARTO_BIN → QUARTO_PATH → PATH → 常见安装位置`
+  探测；缺失时仍生成 qmd 并提示安装。`isolateHome: auto` 在受限沙箱（`$HOME` 缓存不可写）
+  时用项目内 HOME 重试一次，`quarto.mode` 记录实际模式。
+- **渲染正确性**：行内代码中的 `-` / `.` 用字符实体保护，避免 Pandoc 智能标点把
+  `--plus` 变成 `–plus`；主命令走围栏代码块。构建清理已移除页面（qmd + `_site` 旧 HTML）、
+  旧图片资产；`narrative.md` 不参与渲染（`project.render: ["*.qmd"]`）。
+- **并发/原子性**：构建持 `<outDir>/report.json.lock`（默认等 180s），所有写走 tmp+rename；
+  两次并发 `report_build` 不产生半截元数据。
+- **接线**：bundle `cordis.patch.yml` 的 `science-quarto-report` 行 + `preset/agent.cordis.yml`
+  （引擎行 + persona「项目报告（Quarto）」段）+ `scripts/sync-engines.sh` +
+  `skills/science-report/SKILL.md` + `docs/quarto-report.md`。
+- **测试**：`test/quarto-report.test.mjs` 50 项（无 Quarto）／57 项（有 Quarto，含真实多页
+  渲染与站内死链扫描）。

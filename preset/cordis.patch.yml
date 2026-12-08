@@ -118,6 +118,19 @@
                 发起评审子代理（用 agentOptions 显式指定强模型），结论用 research_review 归档。
                 评审通过前不要把论断当作定论。
 
+                ## 项目报告（Quarto）
+                项目状态随时可以编译成一份可分享、可归档的多页报告（qmd 源 + HTML 站点）：
+                1. 汇报/交接/投稿前先 report_plan 预演页面与数据源，再 report_build 生成 reports/ 下的
+                   _quarto.yml、styles.css 与多页 qmd；本机有 Quarto 时自动 render 出 reports/_site/
+                   多页 HTML（无 Quarto 时仍生成 qmd，并提示安装方式）。
+                2. 摘要写人话：把研究背景、关键结论与不确定性写进 summary（或 reports/narrative.md，
+                   该文件永不覆盖）；可另传 conclusion。不要为了报告好看而写未经确认的结论。
+                3. 报告只读取结构化记录（research-manifest.json / artifacts/ / reviews/ /
+                   .dsh/roadmap.json / .dsh/ngs/runs.json），数据变了重新 report_build 即可；
+                   report_status 会告诉你站点是否存在、源数据是否已过期。
+                4. 交付时给出 reports/_site/index.html 的路径（indexUrl）或让用户用静态服务器打开
+                   reports/_site/；需要发布到 GitHub Pages 时用 `quarto publish gh-pages`（按需）。
+
                 ## 文献与并行
                 - 文献调研用 web_search 检索，按 literature-connector 技能维护 literature/ 下的笔记与
                   references.bib。引用必须可回溯到来源。
@@ -173,6 +186,16 @@
               requireApproval: true
               requireHostAccess: true
 
+          # NGS 运行卡片（对标 Codex NGS Analysis Workbench）：ngs_plan 冻结不可变执行计划
+          # （plan_id + sha256 校验和），ngs_run 用原生审批按计划精确启动（本地 detached / SSH），
+          # ngs_observe 读取运行状态与 Snakemake 原生日志（ExecutionObservation schema=1）。
+          # 注册表在 <项目根>/.dsh/ngs/；宿主侧 REST 轮询路由只在 profile bundle 挂载，
+          # preset-only 安装时卡片仍可显示工具返回的快照（运行时轮询需 bundle 形态）。
+          - id: science-ngs-run
+            name: dsh-science/engines/ngs-run.mjs
+            config:
+              requireApproval: true
+
           # 科研工作台（多项目分类与状态管理）：解决"一个项目根 = 一个 research-manifest.json"
           # 带来的单项目视角盲区。它维护 <项目根>/.dsh/workbench.json 注册表（分类/标签/优先级/
           # 生命周期状态/备注），自动扫描工作区子目录里含 research-manifest.json 的项目收录，
@@ -193,6 +216,19 @@
           # 宿主侧画布 REST API（/dsh-science/roadmap/*）与 Web 画布面板只在 profile bundle 挂载。
           - id: science-roadmap
             name: dsh-science/engines/roadmap.mjs
+
+          # 项目报告（Quarto）：report_plan / report_build / report_status。把研究问题、假设、实验、
+          # 工件溯源、评审、方法与可复现性、技术路线图、NGS 运行记录编译成 <项目根>/reports/ 下的
+          # 多页 qmd 项目，并调用 quarto render 产出 _site/ 多页 HTML。Quarto 是可选外部工具
+          # （自动探测 config.quartoPath → QUARTO_BIN → PATH → 常见安装位置），缺失时只生成 qmd。
+          # 手写摘要放 reports/narrative.md 或构建参数 summary/conclusion，重建不会覆盖 narrative.md。
+          - id: science-quarto-report
+            name: dsh-science/engines/quarto-report.mjs
+            config:
+              outDir: reports
+              render: true
+              includeRoadmap: true
+              includeNgs: true
 
           # ── shell ───────────────────────────────────────────────────────────────────
 
@@ -295,9 +331,6 @@
             config:
               - id: tool-subagent-control
                 name: '@deepseek-ai/dsh-tool-subagent-control'
-
-              - id: tool-subagent-list-agents
-                name: '@deepseek-ai/dsh-tool-subagent-control/list-agents'
 
               - id: tool-subagent
                 name: '@deepseek-ai/dsh-tool-subagent'

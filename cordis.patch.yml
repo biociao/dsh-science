@@ -52,6 +52,27 @@
     # roadmap_layout / roadmap_render。preset「科学模式」同样挂载本引擎（agent 工具）。
     - id: science-roadmap
       name: dsh-science/engines/roadmap.mjs
+    # 项目报告（Quarto）：把科学模式的结构化状态编译成一份可分享的多页报告 ——
+    # 研究问题/假设/实验/工件溯源/评审/方法与可复现性/路线图/运行记录。
+    # 工具：report_plan（只读预演）/ report_build（生成 reports/ 下的 _quarto.yml、
+    # styles.css 与多页 qmd，并调用 quarto render 产出 _site/ 多页 HTML）/
+    # report_status（构建状态与源数据是否过期）。Quarto 只作为外部工具被探测
+    # （config.quartoPath → QUARTO_BIN → PATH → 常见安装位置），缺失时仍生成 qmd。
+    # 生成物：<项目根>/reports/{*.qmd,styles.css,_quarto.yml,report.json,_site/}。
+    # preset「科学模式」同样挂载本引擎（agent 工具）。
+    - id: science-quarto-report
+      name: dsh-science/engines/quarto-report.mjs
+      config:
+        outDir: reports
+        render: true
+        # 留空自动探测；也可显式写 /opt/quarto/bin/quarto 或 /Applications/quarto/bin/quarto
+        quartoPath: ""
+        timeoutMs: 240000
+        maxFigureBytes: 8388608
+        includeRoadmap: true
+        includeNgs: true
+        # 沙箱内 HOME 不可写时（Quarto 需要 ~/Library/Caches）自动改用项目内 HOME 重试
+        isolateHome: auto
     # 技术路线图画布面板的宿主侧：webServer 前缀路由 /dsh-science/roadmap/*（画布 CRUD +
     # 版本操作 + 布局/视口持久化 + mermaid 渲染），并提供两条 AI 辅助生成通路：
     #   prompt   生成可粘贴到会话的提示词（不依赖模型配置）
@@ -73,6 +94,10 @@
           maxNodes: 40
           maxTokens: 8000
           timeoutMs: 180000
+          # 生成后的质量闸门（确定性校验，不额外调用模型）：
+          quality: standard      # draft / standard / showcase（严格档要求 0 error 且 0 warning）
+          repairRounds: 2        # 不达标时把诊断回灌给模型修复的轮数（0 = 只生成一次）
+          gate: warn             # warn = 落盘最佳草稿并标记未通过；block = 不达标拒绝落盘
     # Codex 风格侧边栏增强的宿主侧：webServer 前缀路由 /dsh-science/sidebar/*
     # （固定工作区列表持久化到 $DSH_HOME/dsh-science/sidebar.json，并提供
     # reveal/open 调系统文件管理器打开/选中工作区目录）。浏览器侧侧边栏通过
@@ -97,6 +122,23 @@
       name: dsh-science/engines/biomni-plan.mjs
     - id: biomni-reflect
       name: dsh-science/engines/biomni-reflect.mjs
+    # NGS 运行卡片（对标 Codex NGS Analysis Workbench）：ngs_plan 冻结不可变执行计划
+    # （plan_id + sha256 校验和），ngs_run 用原生审批按计划精确启动（本地 detached / SSH），
+    # ngs_observe 读取运行状态与 Snakemake 原生执行日志（ExecutionObservation schema=1），
+    # ngs_cancel / ngs_list 管理运行。注册表在 <项目根>/.dsh/ngs/{plans,runs.json}。
+    # 浏览器卡片（tool.call.toolview: ngs_plan / ngs_run）与 ngs_observe 共用同一份 payload。
+    - id: science-ngs-run
+      name: dsh-science/engines/ngs-run.mjs
+      config:
+        # 唯一执行入口 ngs_run 默认要求原生审批（等价于 Codex execute_plan 的
+        # approval_mode=prompt）。无人值守/CI 可改为 false，或在调用时显式传 approve=false。
+        requireApproval: true
+
+    # NGS 卡片轮询的宿主侧 REST 路由：GET /dsh-science/ngs/{run,list}?cwd=…，
+    # 复用 ngs-run 引擎的 observeRunAt（同一注册表/同一解析器）。仅 bundle 形态挂载。
+    - id: science-ngs-run-ui
+      name: dsh-science/engines/ngs-run-ui.mjs
+
     # 独立自动评审引擎（HOST 平面，对齐 Claude Science 的 reviewer agent）：
     # ctx.on("agent/request") 观察主会话 turn 边界（跳过子代理会话），磁盘快照
     # diff 触发（新工件版本/假设更新/manuscript 变更），引擎只读收集执行记录后
@@ -186,7 +228,10 @@
         #   model: glm-5.3
         maxThreadsPerSession: 50
         maxRoundsPerThread: 10
-        maxAnswerTokens: 1600
+        # 思考与正文共享同一份 maxTokens：用推理模型（默认 reasoningEffort 往往较高）
+        # 时 1600 会被思考吃光，正文为空后报「回答被 maxTokens 截断」。
+        # 若把 model 固定为轻档/非推理模型，可调回 1600~2000。
+        maxAnswerTokens: 8000
         maxConcurrent: 3
 
 # Optional: the research persona. It applies to ALL agents on the profile that

@@ -1,6 +1,6 @@
 {
   "name": "dsh-model-tier",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Tiered model router for DeepSeek Harness: routes auxiliary calls (session title, compaction) and subtasks to light models, escalates hard tasks to strong ones — automatically, per request, across providers.",
   "type": "module",
   "license": "MIT",

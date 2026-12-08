@@ -1,16 +1,25 @@
 # dsh-science 技术拓扑
 
-> 一句话：**dsh-science** 把 Claude Science 的"Project（持久化研究状态）+ ReAct 研究循环 + 版本化工件与溯源 + Reviewer 评审 + 并行委派 + 文献访问 + Remote compute clusters（SSH 远程计算）"整套范式，复刻为 DeepSeek Harness 上的零依赖 cordis 插件（多项目管理工作台 + 五个引擎）+ 11 个科研技能。
+> 一句话：**dsh-science** 把 Claude Science 的"Project（持久化研究状态）+ ReAct 研究循环 + 版本化工件与溯源 + Reviewer 评审 + 并行委派 + 文献访问 + Remote compute clusters（SSH 远程计算）"整套范式，复刻为 DeepSeek Harness 上的零依赖 cordis 插件（多项目管理工作台 + 研究/工件/远程计算/评审等引擎）+ 15 个科研技能。
+>
+> **注（v0.2.1）**：下面的拓扑图与「工作原理」绘于 v0.2.0 时代，只覆盖核心研究引擎。
+> v0.2.0 之后新增的 `roadmap` / `roadmap-ui`（技术路线图 + 质量闸门）、`workbench` /
+> `workbench-ui`（科研工作台）、`aside`（题外话）、`sidebar-ui`（Codex 式侧栏）、
+> `ngs-run` / `ngs-observation` / `ngs-run-ui`（NGS 运行卡片）、`quarto-report`（Quarto
+> 项目报告：qmd + 多页 HTML）与 `biomni-*`（Biomni 模式）以及 4 个新技能（biomni-agent /
+> ngs-analysis-workbench / bioinformatics-habits / science-report）未画入本图；
+> 它们的关系以上面的 README 特性列表与 [release-notes-v0.2.1.md](release-notes-v0.2.1.md) 为准。
 
 ## 工作原理（数据流）
 
 1. **挂载**：插件以两种形态进入 DSH 运行时 ——
-   - **Profile Bundle**（`dsh plugin add`）：`package.json` 的 `dsh.bundle.patch` 指向 `cordis.patch.yml`，按**子路径导出**（`dsh-science/engines/*.mjs`）把研究循环/工件/远程计算/科研工作台引擎与 reviewer、`workbench-ui`+`remote-hosts-ui` 两个宿主 REST 引擎插入 profile 层栈，该 profile 上所有 agent 可用；
-   - **Agent Preset「科学模式」**：`preset/agent.cordis.yml` 以**相对路径**（`./engines/*.mjs`）挂载同一组 agent 工具引擎（research-loop / artifact-registry / remote-compute / workbench），并注入科研人格与标准工具层，按 agent 隔离。
+   - **Profile Bundle**（`dsh plugin add`）：`package.json` 的 `dsh.bundle.patch` 指向 `cordis.patch.yml`，按**子路径导出**（`dsh-science/engines/*.mjs`）把研究循环/工件/远程计算/科研工作台/项目报告引擎与 reviewer、`workbench-ui`+`remote-hosts-ui` 两个宿主 REST 引擎插入 profile 层栈，该 profile 上所有 agent 可用；
+   - **Agent Preset「科学模式」**：`preset/agent.cordis.yml` 以**相对路径**（`./engines/*.mjs`）挂载同一组 agent 工具引擎（research-loop / artifact-registry / remote-compute / workbench / roadmap / quarto-report），并注入科研人格与标准工具层，按 agent 隔离。
 2. **初始化**：会话开始 → `research_init` 在项目根创建 `research-manifest.json` 与骨架目录（experiments/ literature/ artifacts/ analyses/ figures/ manuscript/ reviews/ data/ envs/）；`research_state` 每次会话读取状态。
 2b. **工作台**：多项目时 `research_workbench` 扫描工作台根子目录里含 `research-manifest.json` 的项目，按分类/标签/优先级/生命周期状态登记到 `<工作台根>/.dsh/workbench.json`，并汇总每个项目的状态（阶段/假设计数/实验计数/工件/待评审/远程作业/最近活跃）。
 3. **循环**：Agent 按 ReAct 跑研究循环 —— `research_hypothesis`（H1/H2…）→ `research_experiment`（E01…，生成 design.md/log.md/code/ results/）→ **Act**（bash/fs 工具跑代码，沙箱+审批）→ `research_findings`（观察/分析写入 log.md，结论更新假设状态 supported/refuted/inconclusive，nextQuestion 开启下一轮）→ `research_phase` 推进阶段（literature→hypothesis→experiment→analysis→manuscript→concluded）。全部状态落盘 `research-manifest.json`，**跨会话持续**。
 4. **工件**：值得引用的结果用 `artifact_save` 存为 `artifacts/<name>/v<N>/`（每文件 SHA-256 + artifact.json 溯源：命令/输入/环境 + 追加式 provenance.md + 全局 artifacts.json 索引）；`artifact_show` 查历史、`artifact_reproduce` 出复现指引。
+4b. **报告**：`report_plan` 只读预演 → `report_build` 把研究清单/工件溯源/评审/路线图/运行记录编译成 `<项目根>/reports/` 的 Quarto 多页项目并渲染 `_site/` HTML（Quarto 可选，缺失时仍出 qmd）→ `report_status` 检查站点与源数据是否过期；`reports/narrative.md` 归用户所有、重建不覆盖。
 5. **远程计算**：需要 GPU/集群/专门环境时，`remote_host_add` 注册主机（`~/.ssh/config` 别名，自动只读探测 CPU/GPU/CUDA/conda/sbatch/SLURM 分区，主机注册表 `$DSH_HOME/remotes/hosts.json`）→ `remote_run` 把脚本与输入上传到 `<scratch>/<jobId>/` 并以 detached 进程（nohup+setsid，断连不杀）或 sbatch 提交（提交前默认审批）→ `remote_status`/`remote_logs` 监控长任务（状态自动迁移 running→succeeded/failed/killed，作业注册表 `<项目根>/.dsh/remotes/jobs.json`）→ `remote_pull` 拉回输出（>100MB 大文件留主机并记录路径）→ `artifact_save` 归档。
 6. **支撑机制**：评审由 HOST 平面引擎 **science-scientific-reviewer** 自动执行（仅 bundle 形态）——`agent/request` 观察主会话 turn 边界，事件驱动触发（新工件版本/假设更新/manuscript 变更），引擎只读收集执行记录后用 **config 显式指定的评审模型**独立评审，结论经 research-loop 的 `recordReview` 落盘 `reviews/R0n/` 并可终结 testing 假设；评审意见附在 `research_*` 工具结果尾部回传主代理处置，可选 `gate` 门禁；引擎缺席时按技能手动兜底（subagent 评审 + `research_review` 归档）。独立任务拆 `subagent` 并行轨道合并到 SUMMARY.md；文献用 `web_search` 维护 literature/ + references.bib；环境用 conda 导出 yaml/lock 到 envs/，数据登记到 data/（不入版本库）。
 7. **验证**：`scripts/smoke-test.mjs`（188 项检查，含科研工作台 19 项）+ `test/verify-bundle.sh`（隔离 bundle 安装+boot）；`scripts/sync-engines.sh` 保持 engines/ ↔ preset/engines/ 镜像一致（含 workbench.mjs）。
