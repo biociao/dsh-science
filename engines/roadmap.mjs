@@ -38,7 +38,7 @@
 //   - history 是全局操作日志（谁在什么时候改了哪个节点的什么），rev 单调递增。
 //
 // 工具（全部结构化 JSON 输出）：
-//   roadmap_init / roadmap_show / roadmap_node_add / roadmap_node_update /
+//   roadmap_init / roadmap_show / roadmap_validate / roadmap_node_add / roadmap_node_update /
 //   roadmap_node_history / roadmap_node_revert / roadmap_link / roadmap_apply /
 //   roadmap_layout / roadmap_render
 //
@@ -348,9 +348,13 @@ function normalizeDoc(data, root, file) {
     root,
     file,
   };
-  // 丢弃悬空边（防御手工编辑坏数据）
+  // 丢弃悬空边（防御手工编辑坏数据）。被丢弃的原始边记到不可枚举的 invalidEdges 上：
+  // validate() 会把它报成 RM_DANGLING_EDGE（可见的错误），而 JSON.stringify / 对象展开
+  // 都看不到它 —— 既不会把坏边写回文件，也不会让校验静默漏报。
   const ids = new Set(doc.nodes.map((n) => n.id));
+  const dropped = doc.edges.filter((e) => !ids.has(e.from) || !ids.has(e.to));
   doc.edges = doc.edges.filter((e) => ids.has(e.from) && ids.has(e.to));
+  Object.defineProperty(doc, "invalidEdges", { value: dropped, enumerable: false, configurable: true });
   return doc;
 }
 
@@ -877,9 +881,287 @@ function ioSummary(doc) {
   };
 }
 
+// ── 质量闸门（validate）──────────────────────────────────────────────────────
+//
+// 参考 archify 的 `validate --quality`：把「这张图对不对」变成**确定性、可复算**的诊断，
+// 而不是等人在画布上肉眼发现。诊断带稳定错误码 + severity + subject（可直接定位到节点/边）
+// + fix（可执行的修法）。三档质量：
+//   draft     只看硬错误（结构性坏图），适合随手草稿；
+//   standard  默认：硬错误 + 警告；`passed` 只要求 0 error；
+//   showcase  严格：节点/深度/泳道预算收紧，且「步骤缺工具 / 缺 IO」升级为 error；
+//             `passed` 要求 0 error 且 0 warning（对齐 archify 的 showcase 验收）。
+//
+// 与写路径的关系：validate 只读，不持锁、不落盘；`generate` 用它在落盘前做闸门。
+
+const QUALITY_PROFILES = ["draft", "standard", "showcase"];
+
+const QUALITY_LIMITS = {
+  draft: { maxNodes: Infinity, maxDepth: Infinity, maxTracks: Infinity, multiRoot: false },
+  standard: { maxNodes: 24, maxDepth: 12, maxTracks: 8, multiRoot: false },
+  showcase: { maxNodes: 12, maxDepth: 8, maxTracks: 6, multiRoot: true },
+};
+
+// showcase 档把这几类「不影响能画、但影响可复现」的警告升级为错误。
+// 注意「产物无生产者」不在此列：raw reads / 参考基因组这类外部输入本来就没有上游。
+const QUALITY_ESCALATE = new Set(["RM_STEP_NO_TOOL", "RM_STEP_NO_IO"]);
+
+const QUALITY_LABEL = { draft: "草稿", standard: "标准", showcase: "严格" };
+
+function trackListOf(doc) {
+  const out = [];
+  for (const n of doc.nodes) {
+    const t = (n.track || "").trim() || "主线";
+    if (!out.includes(t)) out.push(t);
+  }
+  return out;
+}
+
+/** 正向流（串联/并联）上的祖先闭包：输入产物应当来自这些节点。 */
+function upstreamClosure(id, pred) {
+  const seen = new Set();
+  const stack = [...(pred.get(id) || [])];
+  while (stack.length) {
+    const v = stack.pop();
+    if (seen.has(v)) continue;
+    seen.add(v);
+    for (const w of pred.get(v) || []) if (!seen.has(w)) stack.push(w);
+  }
+  return seen;
+}
+
+/**
+ * 校验路线图（确定性、无模型、只读）。
+ * @param {object} doc  normalizeDoc 后的路线图
+ * @param {object} opts { quality?: "draft"|"standard"|"showcase", analysis?, io? }
+ */
+function validate(doc, opts = {}) {
+  const quality = QUALITY_PROFILES.includes(opts.quality) ? opts.quality : "standard";
+  const limits = QUALITY_LIMITS[quality];
+  const info = opts.analysis || analyze(doc);
+  const io = opts.io || ioSummary(doc);
+  const diagnostics = [];
+
+  const add = (code, severity, subject, message, fix) => {
+    const sev = quality === "showcase" && QUALITY_ESCALATE.has(code) ? "error" : severity;
+    diagnostics.push({ code, severity: sev, subject, message, ...(fix ? { fix } : {}) });
+  };
+  const nodeSubject = (n) => ({ kind: "node", id: n.id, label: n.title });
+  const edgeSubject = (e) => ({ kind: "edge", id: e.id, label: `${e.from} → ${e.to}` });
+
+  const nodes = doc.nodes;
+  const edges = doc.edges;
+  const tracks = trackListOf(doc);
+
+  if (!nodes.length) {
+    add("RM_EMPTY", "warning", { kind: "graph", id: "graph", label: doc.title || "路线图" },
+      "路线图还没有节点",
+      "用 roadmap_node_add 逐个建，或把目标交给 roadmap_apply / 面板「AI 生成」一次性生成");
+  }
+
+  // 1. 悬空边：读取时被丢弃的坏边（不能静默，否则手工编辑会悄悄少一条依赖）
+  for (const e of doc.invalidEdges || []) {
+    const label = `${e.from} → ${e.to}`;
+    add("RM_DANGLING_EDGE", "error", { kind: "edge", id: e.id || label, label },
+      `关系 ${label} 引用了不存在的节点，读取时已被丢弃（画布上看不到这条边）`,
+      "改成已存在的节点 id；或在建这条边之前先建好两端节点");
+  }
+
+  // 2. 重复标题：同名节点会让「按 title 幂等合并」认错对象
+  const titleSeen = new Map();
+  for (const n of nodes) {
+    const t = String(n.title || "").trim();
+    if (!t) continue;
+    if (titleSeen.has(t)) {
+      add("RM_DUP_TITLE", "error", nodeSubject(n), `标题「${t}」与 ${titleSeen.get(t)} 重复`,
+        "给节点改成可区分的标题（例如「质控（原始 reads）」/「质控（组装后）」）");
+    } else titleSeen.set(t, n.id);
+  }
+
+  // 3. 重复边
+  const edgeSeen = new Set();
+  for (const e of edges) {
+    const key = `${e.from}|${e.to}|${e.type}`;
+    if (edgeSeen.has(key)) {
+      add("RM_DUP_EDGE", "error", edgeSubject(e), `重复的${EDGE_LABEL[e.type] || e.type}关系 ${e.from} → ${e.to}`,
+        `保留一条即可（删掉 ${e.id} 或另一条同类型边）`);
+    }
+    edgeSeen.add(key);
+  }
+
+  // 4. 自环只允许 feedback / loop
+  for (const e of edges) {
+    if (e.from !== e.to) continue;
+    if (e.type !== "feedback" && e.type !== "loop") {
+      add("RM_SELF_LOOP_TYPE", "error", edgeSubject(e), `自环 ${e.id} 用了${EDGE_LABEL[e.type] || e.type}：节点不能串/并到自己`,
+        "改成 feedback（结果回灌自身，如复测）或 loop（迭代重跑）");
+    }
+  }
+
+  // 5. 串联成环：SCC 内没有任何 feedback/loop 边 = 这批步骤互相等待，永远开始不了
+  for (const comp of info.comps) {
+    if (comp.length < 2) continue;
+    const inComp = new Set(comp);
+    const inner = edges.filter((e) => inComp.has(e.from) && inComp.has(e.to));
+    if (!inner.some((e) => e.type === "feedback" || e.type === "loop")) {
+      const chain = comp.length > 6 ? comp.slice(0, 6).join(" → ") + " → …" : comp.join(" → ");
+      add("RM_CYCLE_UNMARKED", "error", { kind: "graph", id: comp[0], label: chain },
+        `节点 ${chain} 构成回路，但回路里没有反馈/循环边：串联成环意味着这些步骤互相等待`,
+        "把回路里的一条边改成 feedback（下游结果回灌）或 loop（调参→重跑），或删掉多余的边");
+    }
+  }
+
+  // 6. 孤立节点（只有 1 个节点时不算）
+  if (nodes.length > 1) {
+    for (const n of nodes) {
+      const deg = (info.succ.get(n.id) || []).length + (info.pred.get(n.id) || []).length;
+      if (deg === 0) {
+        add("RM_ISOLATED_NODE", "warning", nodeSubject(n), `「${n.title}」没有任何上下游关系（孤立节点）`,
+          "接上它的前后步骤；确实独立的（如参考数据库准备）可加 parallel 边说明并行关系");
+      }
+    }
+  }
+
+  // 7. 无根
+  if (nodes.length && info.roots.length === 0) {
+    add("RM_NO_ROOT", "warning", { kind: "graph", id: "root", label: "起点" },
+      "没有起点节点：每个节点都有上游（多半是全图成环）",
+      "加一个起始节点（如「原始数据接收」），或把回路里的边改成 feedback/loop");
+  }
+
+  // 8. 多根（仅严格档）：多个起点但没有汇合说明，读图的人不知道从哪开始
+  if (limits.multiRoot && info.roots.length > 1) {
+    add("RM_MULTI_ROOT", "warning", { kind: "graph", id: "root", label: info.roots.join(", ") },
+      `有 ${info.roots.length} 个起点（${info.roots.join(", ")}）：主线不唯一`,
+      "合并成一个起点，或明确把次要起点标成「参考数据/外部输入」并用 parallel 边接到主线");
+  }
+
+  // 9/10. 产物无生产者 / 无消费者。两类"正常例外"不算问题：
+  //   · 原始输入（被消费，但消费者是起点节点）——测序 raw reads、参考基因组；
+  //   · 最终交付物（有生产者，但生产者是叶子节点）——图、报告。
+  // 只报"中间产物断链"：真正会让数据流读不通的那种。
+  const flowAdj = adjacency(nodes, edges, FLOW_EDGE_TYPES);
+  const isRoot = (id) => (flowAdj.pred.get(id) || []).length === 0;
+  const isLeaf = (id) => (flowAdj.succ.get(id) || []).length === 0;
+  const consumedBy = new Map(io.artifacts.map((a) => [a.name, a.consumedBy]));
+  const producedBy = new Map(io.artifacts.map((a) => [a.name, a.producedBy]));
+  for (const a of io.missingInputs) {
+    const consumers = consumedBy.get(a) || [];
+    if (consumers.length && consumers.every(isRoot)) continue; // 外部输入
+    add("RM_ARTIFACT_NO_PRODUCER", "warning", { kind: "artifact", id: a, label: a },
+      `输入产物「${a}」没有任何节点登记为 outputs（中间断链：它的消费者不在起点）`,
+      "在产生它的节点上补 outputs，或把下游 inputs 改成上游 output 的同名产物；确实是外部输入的，接到起点节点上");
+  }
+  for (const a of io.orphanOutputs) {
+    const producers = producedBy.get(a) || [];
+    if (producers.length && producers.every(isLeaf)) continue; // 最终交付物
+    add("RM_ARTIFACT_NO_CONSUMER", "warning", { kind: "artifact", id: a, label: a },
+      `产物「${a}」没有任何下游消费（死产物）`,
+      "登记消费它的下游 inputs；若是最终交付物（如图、报告），把它放到一条主线的末端节点上");
+  }
+
+  // 11/12/13. 步骤缺工具 / 缺 IO / 进度与状态矛盾
+  for (const n of nodes) {
+    if (n.kind === "step") {
+      if (!n.tool && !n.command) {
+        add("RM_STEP_NO_TOOL", "warning", nodeSubject(n), `步骤「${n.title}」没有登记 tool / command（不可复现）`,
+          "补 tool（如 fastp、bwa+bcftools）与可复制的 command；纯人工步骤可在 strategy 里写明「人工」");
+      }
+      if (!(n.inputs || []).length && !(n.outputs || []).length) {
+        add("RM_STEP_NO_IO", "warning", nodeSubject(n), `步骤「${n.title}」没有输入/输出产物（无法串成数据流）`,
+          "补 inputs / outputs（如 raw_reads.fastq → clean_reads.fastq），上下游同名的产物会自动连成数据流");
+      }
+    }
+    const pct = progressOf(n);
+    if (n.status === "planned" && pct !== null && pct > 0) {
+      add("RM_PROGRESS_STATUS", "warning", nodeSubject(n), `「${n.title}」记录了 ${pct}% 进度，状态却仍是 planned`,
+        "把 status 改成 running（或 done）；进度与状态要一致，否则总进度会被误读");
+    }
+    if (n.status === "done" && pct !== null && pct < 100) {
+      add("RM_PROGRESS_STATUS", "warning", nodeSubject(n), `「${n.title}」状态是 done，但进度只有 ${pct}%`,
+        "把进度补到 100%，或把状态改回 running");
+    }
+  }
+
+  // 14/15/16. 规模预算
+  const maxDepth = info.depth.size ? Math.max(...[...info.depth.values()]) : 0;
+  if (nodes.length > limits.maxNodes) {
+    add("RM_TOO_MANY_NODES", "warning", { kind: "graph", id: "size", label: `${nodes.length} 节点` },
+      `节点数 ${nodes.length} 超过${QUALITY_LABEL[quality]}档预算（${limits.maxNodes}）`,
+      "合并粒度相近的步骤（如「比对+去重」），或把细节下沉到节点的 strategy / params 里");
+  }
+  if (maxDepth > limits.maxDepth) {
+    add("RM_TOO_DEEP", "warning", { kind: "graph", id: "depth", label: `${maxDepth} 层` },
+      `上下游最长链 ${maxDepth} 层，超过预算（${limits.maxDepth}）：主线太长，一屏读不完`,
+      "把顺序执行的分支合并成阶段节点，或把并行的支路改用 parallel 边压缩层数");
+  }
+  if (tracks.length > limits.maxTracks) {
+    add("RM_TRACK_SPREAD", "warning", { kind: "graph", id: "tracks", label: `${tracks.length} 泳道` },
+      `泳道 ${tracks.length} 条，超过预算（${limits.maxTracks}）：${tracks.join(" / ")}`,
+      "把同阶段的泳道合并（如「数据」「质控」→「数据与质控」）");
+  }
+
+  // 17. feedback 指错了方向（指到更下游 = 其实是正向边）
+  for (const e of edges) {
+    if (e.type !== "feedback") continue;
+    const df = info.depth.get(e.from);
+    const dt = info.depth.get(e.to);
+    if (df === undefined || dt === undefined || df === dt) continue;
+    if (dt > df) {
+      add("RM_FEEDBACK_FORWARD", "warning", edgeSubject(e),
+        `反馈边 ${e.from} → ${e.to} 指向更下游的节点（深度 ${df} → ${dt}），语义上更像正向串联`,
+        "改成 serial；或把这条边反向指向真正需要回灌的上游节点");
+    }
+  }
+
+  // 18. 输入产物的生产者不是上游（数据流接错了）
+  for (const n of nodes) {
+    for (const a of n.inputs || []) {
+      const producers = (producedBy.get(a) || []).filter((p) => p !== n.id);
+      if (!producers.length) continue; // 已由 RM_ARTIFACT_NO_PRODUCER 报过，或属于外部输入
+      const up = upstreamClosure(n.id, flowAdj.pred);
+      if (!producers.some((p) => up.has(p))) {
+        add("RM_INPUT_NOT_UPSTREAM", "warning", nodeSubject(n),
+          `「${n.title}」的输入「${a}」由 ${producers.join(", ")} 产出，但那个节点不在它的上游`,
+          "把产出节点连到本节点上游（serial/parallel），或修正产物命名");
+      }
+    }
+  }
+
+  // draft 档只看硬错误：警告不展示也不拦（对应的 passed 只要求 0 error）
+  const shown = quality === "draft" ? diagnostics.filter((d) => d.severity === "error") : diagnostics;
+  shown.sort((a, b) => (a.severity === b.severity ? a.code.localeCompare(b.code) : a.severity === "error" ? -1 : 1));
+  const errors = shown.filter((d) => d.severity === "error").length;
+  const warnings = shown.length - errors;
+  const passed = errors === 0 && (quality === "showcase" ? warnings === 0 : true);
+  const byCode = {};
+  for (const d of shown) byCode[d.code] = (byCode[d.code] || 0) + 1;
+
+  return {
+    ok: passed,
+    passed,
+    quality,
+    qualityLabel: QUALITY_LABEL[quality],
+    summary: {
+      nodes: nodes.length,
+      edges: edges.length,
+      tracks: tracks.length,
+      artifacts: io.artifacts.length,
+      maxDepth,
+      errors,
+      warnings,
+      byCode,
+    },
+    diagnostics: shown,
+    checkedAt: core.nowISO(),
+  };
+}
+
 function roadmapView(doc, cfg) {
   const info = analyze(doc, cfg);
   const io = ioSummary(doc);
+  // 画布/工具共用同一份质量诊断（standard 档）：改完立刻能看出来哪里不对，
+  // 不必再发一次请求；要严格档用 roadmap_validate / 面板「质量」页。
+  const quality = validate(doc, { quality: "standard", analysis: info, io });
   const { outList, inList } = edgeIndex(doc);
   const byKind = {};
   for (const k of KINDS) byKind[k] = 0;
@@ -914,6 +1196,7 @@ function roadmapView(doc, cfg) {
     })),
     edges: doc.edges,
     io,
+    quality,
     progress: progressSummary(doc.nodes),
     stats: {
       nodes: doc.nodes.length,
@@ -1504,6 +1787,51 @@ function apply(ctx, config = {}) {
     },
   }));
 
+  // ── roadmap_validate ──
+  ctx.tools.register(core.makeTool({
+    name: "roadmap_validate",
+    description:
+      "校验技术路线图质量（确定性、无模型、只读）：悬空边/重复标题/串联成环/孤立节点/无起点、产物无生产者或无消费者、步骤缺 tool 或 inputs/outputs、进度与状态矛盾、节点数/深度/泳道预算、反馈边方向、输入产物不在上游等。三档质量：draft（只看硬错误）/ standard（默认，passed 只要求 0 error）/ showcase（严格：预算收紧，缺工具/缺 IO/产物无生产者升级为 error，passed 要求 0 error 且 0 warning）。诊断带稳定错误码 code、severity、subject（可直接定位到节点/边/产物）与 fix（可执行的修法）。改完图之后、或把路线图写进论文/交付物之前调用它做闸门。返回结构化 JSON。",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        root: ROOT_PARAM,
+        quality: { type: "string", enum: QUALITY_PROFILES, description: "质量档位：draft / standard（默认）/ showcase" },
+      },
+    },
+    presentTitle: "校验技术路线图",
+    audit,
+    outputSchema: {
+      type: "object",
+      additionalProperties: true,
+      properties: {
+        root: { type: "string" }, initialized: { type: "boolean" },
+        ok: { type: "boolean" }, passed: { type: "boolean" }, quality: { type: "string" },
+        summary: { type: "object" }, diagnostics: { type: "array" }, checkedAt: { type: "string" },
+        hint: { type: "string" }, generatedAt: { type: "string" },
+      },
+      required: ["root", "initialized", "ok", "passed"],
+    },
+    async execute(args, exec) {
+      const root = await roadmapRoot(args, exec, markers);
+      const doc = await loadRoadmap(root);
+      if (!doc) {
+        return {
+          root, initialized: false, ok: false, passed: false,
+          hint: "路线图未初始化：先 roadmap_init 或 roadmap_apply",
+          generatedAt: core.nowISO(),
+        };
+      }
+      const q = validate(doc, { quality: args.quality });
+      core.appendAudit(root, {
+        tool: "roadmap_validate", ok: true,
+        quality: q.quality, errors: q.summary.errors, warnings: q.summary.warnings,
+      });
+      return { root, initialized: true, ...q, generatedAt: q.checkedAt };
+    },
+  }));
+
   // ── roadmap_node_add ──
   ctx.tools.register(core.makeTool({
     name: "roadmap_node_add",
@@ -1994,6 +2322,7 @@ export {
   requireRoadmap,
   roadmapView,
   nodeDetail,
+  validate,
   analyze,
   ioSummary,
   autoLayoutPositions,
@@ -2021,6 +2350,8 @@ export {
   STATUSES,
   SHAPES,
   EDGE_TYPES,
+  QUALITY_PROFILES,
+  QUALITY_LABEL,
   SEMANTIC_FIELDS,
   KIND_LABEL,
   STATUS_LABEL,

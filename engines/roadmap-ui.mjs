@@ -109,16 +109,64 @@ function buildGeneratePrompt(goal, doc) {
     "- feedback 反馈：下游结果回灌上游（例如评估结果反过来修正前处理）",
     "- loop     循环：回到更早节点形成迭代环（例如调参→重跑→再评估）",
     "",
+    "## 撰写不变量（比「写全」更重要的是「写对」）",
+    "1. **一条主路径**：从数据入口一路到交付物，读图的人能一眼跟下来；支路从最近的主动节点分叉，不要从图中间凭空长出来。",
+    "2. **少而准**：6~18 个节点（严格档 ≤12）。粒度相近的步骤合并（如「比对+去重」），细节写进 strategy / params，不要拆成几十个碎节点。",
+    "3. **不要为凑结构编造边**：只有目标里真的存在并行或迭代时才加 parallel / feedback / loop。编造出来的反馈边会让路线图变成假的。",
+    "4. **生信语义**：QC 闸门（质控/验证是否通过）用 diamond 形状，通过/不通过用两条 serial 边分叉；每个 step 必须写 tool 与 inputs/outputs；产物名上下游**同名**（如 raw_reads.fastq → clean_reads.fastq），数据流才连得起来。",
+    "5. **不编造事实**：目标里没给的软件、版本、参数、样本数一律不写；确实需要但未知的工具写 \"TODO\"。progress 只在目标给了真实数字时记录。",
+    "6. **标题唯一且具体**：用「质控（原始 reads）」「质控（组装后）」而不是两个都叫「质控」。",
+    "",
+    "## 质量闸门（生成后会逐条校验，不达标会被打回重写）",
+    "- error：悬空引用、标题重复、串联成环（回路里没有 feedback/loop 边）、自环用了 serial/parallel；",
+    "- warning：孤立节点、没有起点、产物无生产者/无消费者、步骤缺 tool 或 inputs/outputs、进度与状态矛盾、反馈边指向更下游、节点/深度/泳道超预算。",
+    "严格档（showcase）下「步骤缺 tool」「步骤缺 IO」「产物无生产者」也是 error，且要求 0 warning。",
+    "",
     "## 要求",
     "1. 每个节点是 步骤/issue/里程碑；写清 策略(strategy)、超参(params)、测试(tests)，让不同分析策略的上下游逻辑关系可追溯。",
-    "2. 节点数控制在 6~24 个；泳道(track) 按阶段划分（如 数据 / 组装 / 分析 / 验证）。",
-    "3. 至少包含 1 条 parallel、1 条 feedback 或 loop，体现可并行与迭代。",
-    "4. 如果目标里写了执行情况（已处理多少样本/批次、完成度），用 progress 如实记录（{done,total,unit} 或 {percent}）；**没有依据就不要凭空编造进度**，留空即可。",
-    "5. 只输出一个 JSON 对象，不要解释、不要 markdown 代码块围栏。",
+    "2. 泳道(track) 按阶段划分（如 数据 / 组装 / 分析 / 验证），控制在 6 条以内。",
+    "3. 只输出一个 JSON 对象，不要解释、不要 markdown 代码块围栏。",
     "",
     "## JSON 结构",
     SPEC_SHAPE,
   ].join("\n");
+}
+
+// 修复提示词：把校验诊断原样回灌，只允许改被点名的位置（对齐 archify 的
+// 「只按诊断修复、非诊断处不动」原则，避免模型每轮整篇重写、越改越偏）。
+function buildRepairPrompt(goal, spec, quality, extra) {
+  const items = (quality?.diagnostics || []).map((d, i) =>
+    `${i + 1}. [${d.severity}] ${d.code}${d.subject?.label ? "（" + d.subject.label + "）" : ""}：${d.message}${d.fix ? " → 修法：" + d.fix : ""}`).join("\n");
+  return [
+    "你是科研项目的技术路线图设计助手。上一版路线图没有通过质量闸门，请**只修被诊断出的问题**。",
+    "",
+    "## 研究目标",
+    goal,
+    "",
+    "## 上一版规格（JSON）",
+    "```json",
+    JSON.stringify(spec, null, 2),
+    "```",
+    "",
+    "## 诊断（逐条修复，不要顺手改没被点名的地方）",
+    items || "（无结构化诊断）",
+    extra ? "\n## 补充说明\n" + extra : "",
+    "",
+    "## 修复原则",
+    "- 保持节点数量与整体结构不变，除非诊断要求合并/删除；",
+    "- 不要为了消掉警告而删掉真实步骤或真实依赖；",
+    "- 产物命名对齐（上下游同名）后，数据流会自动连上；",
+    "- 修不掉的（例如确实不知道用什么工具）保留 \"TODO\"，不要编造。",
+    "",
+    "## 输出",
+    "只输出修复后的**完整** JSON 规格（同样的 doc/nodes/edges 结构），不要解释、不要代码块围栏。",
+  ].join("\n");
+}
+
+function formatDiagnostics(quality) {
+  return (quality?.diagnostics || [])
+    .map((d) => `[${d.severity}] ${d.code} ${d.subject?.label || ""}：${d.message}${d.fix ? "（修法：" + d.fix + "）" : ""}`)
+    .join("\n");
 }
 
 // 从模型输出里抠出 JSON（容忍 ```json 围栏与前后废话）
@@ -498,46 +546,107 @@ function makeHandlers(config = {}, ctx) {
     },
 
     // 宿主侧 LLM 生成：模型输出 JSON 规格 → applySpec 原子落盘
+    // 只读：按档位校验当前路线图（面板「质量」页与 agent 共用同一套诊断）
+    async validate(a) {
+      const root = rootOf(a);
+      const doc = await rm.loadRoadmap(root);
+      if (!doc) return fail(`路线图未初始化（缺 ${rm.roadmapPath(root)}）`);
+      const quality = rm.QUALITY_PROFILES.includes(str(a.quality)) ? str(a.quality) : "standard";
+      // ok 放最后：validate 结果里的 ok 表示「是否通过闸门」，HTTP 层的 ok 表示请求成功，
+      // 两者必须分开（客户端按 ok=false 抛错，会把诊断一起吞掉）。
+      return { root, rev: doc.rev, ...rm.validate(doc, { quality }), ok: true };
+    },
+
+    // 宿主侧 LLM 生成：生成 → 校验 → 把诊断回灌修复（≤ repairRounds 轮，无改进即停）
+    // → 只有 0 error（showcase 还要 0 warning）才算 passed；默认仍落盘最佳草稿（gate=warn），
+    // 配置 ai.gate=block 可在不达标时拒绝落盘。
     async generate(a) {
       const goal = str(a.goal);
       if (!goal) return fail("缺少 goal（这次想生成/扩展什么）");
       const root = rootOf(a);
-      const doc = await rm.loadRoadmap(root);
-      let text = "";
+      const quality = rm.QUALITY_PROFILES.includes(str(a.quality)) ? str(a.quality) : (aiCfg.quality || "standard");
+      const gate = str(a.gate) || (str(aiCfg.gate) === "block" ? "block" : "warn");
+      const mode = str(a.mode) === "replace" ? "replace" : "merge";
+      const repairCfg = Number.isFinite(Number(aiCfg.repairRounds)) ? Number(aiCfg.repairRounds) : 2;
+      const rounds = Math.max(0, Math.min(3, Number.isFinite(Number(a.repair)) ? Number(a.repair) : repairCfg));
+      const note = str(a.note) || `AI 生成：${goal.slice(0, 80)}`;
+      const base = await rm.loadRoadmap(root);
+      const baseForRound = () => {
+        if (mode === "replace" || !base) return rm.emptyDoc(root, "技术路线图");
+        return JSON.parse(JSON.stringify(base));
+      };
+      const better = (q, best) => {
+        if (!best) return true;
+        if (q.summary.errors !== best.quality.summary.errors) return q.summary.errors < best.quality.summary.errors;
+        return q.summary.warnings < best.quality.summary.warnings;
+      };
+
+      let best = null;
       let model = null;
-      try {
-        const res = await callModel(buildGeneratePrompt(goal, doc));
-        text = res.text;
+      let raw = 0;
+      let feedback = "";
+      let attempts = 0;
+      for (let round = 0; round <= rounds; round++) {
+        attempts = round + 1;
+        const prompt = round === 0 || !best
+          ? buildGeneratePrompt(goal, base)
+          : buildRepairPrompt(goal, best.spec, best.quality, feedback);
+        let res;
+        try {
+          res = await callModel(prompt);
+        } catch (err) {
+          return fail(err.message);
+        }
         model = res.model;
-      } catch (err) {
-        return fail(err.message);
+        raw += (res.text || "").length;
+        const parsed = extractSpec(res.text);
+        if (!parsed) { feedback = "上一次输出没有可解析的 JSON 规格。"; continue; }
+        let spec;
+        try {
+          spec = sanitizeSpec(parsed, maxNodes);
+        } catch (err) { feedback = `规格不合法：${err.message}`; continue; }
+        let trial;
+        let q;
+        try {
+          trial = baseForRound();
+          rm.applySpec(trial, spec, { mode, author: "ai", note, matchTitle: a.matchTitle !== false });
+          q = rm.validate(trial, { quality });
+        } catch (err) { feedback = `规格无法落图：${err.message}`; continue; }
+        if (better(q, best)) best = { spec, quality: q };
+        if (q.passed) break;
+        feedback = formatDiagnostics(q);
       }
-      const parsed = extractSpec(text);
-      if (!parsed) return fail(`模型输出没有可解析的 JSON 规格（返回 ${text.length} 字符）；可改用「复制提示词」交给会话里的 agent`);
-      let spec;
-      try {
-        spec = sanitizeSpec(parsed, maxNodes);
-      } catch (err) {
-        return fail(err.message);
+
+      if (!best) {
+        return fail(`AI 生成失败：${attempts} 轮都没有可落盘的规格${feedback ? "（" + feedback.slice(0, 200) + "）" : ""}；可改用「复制提示词」交给会话里的 agent`);
+      }
+      if (!best.quality.passed && gate === "block") {
+        return {
+          ok: false, applied: false, root, gate, quality: best.quality, attempts,
+          error: `质量闸门未通过（${best.quality.summary.errors} error / ${best.quality.summary.warnings} warning），已按 ai.gate=block 拒绝落盘`,
+          diagnostics: best.quality.diagnostics,
+        };
       }
       const file = fileOf(root);
       const out = await core.withFileLock(file, async () => {
         let d = await rm.loadRoadmap(root);
         if (!d) {
-          d = rm.emptyDoc(root, spec.doc?.title || "技术路线图");
+          d = rm.emptyDoc(root, best.spec.doc?.title || "技术路线图");
           rm.bumpRev(d, { author: "ai", op: "init", target: "-", note: "AI 生成自动初始化" });
         }
-        const res = rm.applySpec(d, spec, {
-          mode: str(a.mode) === "replace" ? "replace" : "merge",
-          author: "ai",
-          note: str(a.note) || `AI 生成：${goal.slice(0, 80)}`,
-          matchTitle: a.matchTitle !== false,
-        });
+        const res = rm.applySpec(d, best.spec, { mode, author: "ai", note, matchTitle: a.matchTitle !== false });
         await rm.saveRoadmap(root, d);
         return { rev: d.rev, result: res, roadmap: rm.roadmapView(d, layoutCfg) };
       }, lockOpts);
-      core.appendAudit(root, { tool: "roadmap_ui", ok: true, op: "generate", created: out.result.created.length });
-      return { ok: true, root, model, raw: text.length, ...out };
+      const q = out.roadmap.quality || best.quality;
+      core.appendAudit(root, {
+        tool: "roadmap_ui", ok: true, op: "generate",
+        created: out.result.created.length, quality: q.quality, errors: q.summary.errors, warnings: q.summary.warnings,
+      });
+      return {
+        ok: true, applied: true, root, model, gate, attempts, raw,
+        passed: q.passed, quality: q, diagnostics: q.diagnostics, ...out,
+      };
     },
 
     async mermaid(a) {
@@ -551,7 +660,7 @@ function makeHandlers(config = {}, ctx) {
 
 const METHODS = [
   "config", "show", "init", "node-add", "node-update", "node-remove", "node-history",
-  "node-revert", "link", "apply", "layout", "viewport", "render", "prompt", "generate", "mermaid",
+  "node-revert", "link", "apply", "layout", "viewport", "render", "validate", "prompt", "generate", "mermaid",
 ];
 
 function apply(ctx, config = {}) {

@@ -64,12 +64,12 @@ await rm.apply({ tools: { register: (d) => (tools[d.name] = d) } }, {});
 console.log("== 1. 插件契约与工具注册 ==");
 ok("契约 name/inject/apply", rm.name === "science-roadmap" && rm.inject?.includes("tools") && typeof rm.apply === "function");
 const EXPECT = [
-  "roadmap_init", "roadmap_show", "roadmap_node_add", "roadmap_node_update",
+  "roadmap_init", "roadmap_show", "roadmap_validate", "roadmap_node_add", "roadmap_node_update",
   "roadmap_node_history", "roadmap_node_revert", "roadmap_link", "roadmap_apply",
   "roadmap_layout", "roadmap_render",
 ];
 const missing = EXPECT.filter((n) => !tools[n]);
-ok("注册 10 个工具", missing.length === 0, missing.length ? `缺：${missing}` : "");
+ok("注册 11 个工具", missing.length === 0, missing.length ? `缺：${missing}` : "");
 {
   const bad = Object.entries(tools)
     .filter(([, t]) => !(t.parameters?.type === "object" && t.parameters?.properties && typeof t.parameters.properties === "object"))
@@ -695,6 +695,15 @@ console.log("\n== 13. 画布组件渲染（hooks 模拟器）==");
     },
     history: [{ rev: 7, op: "node_add", target: "n1", note: "AI 生成" }, { rev: 6, op: "layout", target: "-", note: "auto" }],
     file: "/proj/.dsh/roadmap.json", updatedAt: "2026-01-01T00:00:00.000Z",
+    // 内嵌的 standard 档质量诊断（与宿主 roadmapView 输出同形）
+    quality: {
+      ok: false, passed: false, quality: "standard", qualityLabel: "标准",
+      summary: { nodes: 7, edges: 5, tracks: 2, artifacts: 2, maxDepth: 3, errors: 1, warnings: 2, byCode: { RM_DUP_TITLE: 1, RM_STEP_NO_TOOL: 2 } },
+      diagnostics: [
+        { code: "RM_DUP_TITLE", severity: "error", subject: { kind: "node", id: "n1", label: "步骤 1" }, message: "标题与 n1 重复", fix: "改成可区分的标题" },
+        { code: "RM_STEP_NO_TOOL", severity: "warning", subject: { kind: "node", id: "n3", label: "步骤 3" }, message: "步骤「步骤 3」没有登记 tool", fix: "补 tool" },
+      ],
+    },
   };
   const draft = { title: "步骤 1", kind: "step", status: "done", track: "数据", summary: "s", strategy: "st", params: "{}", tests: "t1", tags: "a", refs: "{}", owner: "", note: "" };
 
@@ -740,6 +749,21 @@ console.log("\n== 13. 画布组件渲染（hooks 模拟器）==");
       return fields >= 3;
     }],
     ["连线模式提示", { 7: ["n1"], 9: "n1" }, (t) => { let n = 0; walk(t, (el) => { if (typeof el.children?.[0] === "string" && el.children[0].includes("连线模式：n1")) n++ }); return n === 1 }],
+    ["质量页（结论 + 诊断 + 修法）", { 6: "q" }, (t) => {
+      let verdict = 0, diagnostics = 0, fixes = 0;
+      walk(t, (el) => {
+        const s = typeof el.children?.[0] === "string" ? el.children[0] : "";
+        if (s === "未通过") verdict++;
+        if (s.includes("RM_DUP_TITLE") || s.includes("RM_STEP_NO_TOOL")) diagnostics++;
+        if (s.includes("修法：")) fixes++;
+      });
+      return verdict === 1 && diagnostics === 2 && fixes === 2;
+    }],
+    ["工具栏质量徽标（error 数）", {}, (t) => {
+      let hit = 0;
+      walk(t, (el) => { if (typeof el.children?.[0] === "string" && el.children[0] === "质量 1 错") hit++ });
+      return hit === 1;
+    }],
   ];
   for (const [name, patch, check] of cases) {
     let tree = null;
@@ -752,6 +776,19 @@ console.log("\n== 13. 画布组件渲染（hooks 模拟器）==");
       ok("渲染结构符合预期：" + name, cond && !error, error ? error.message : "");
     }
   }
+  // 点诊断直接定位：错误 → 选中该节点并切到属性页
+  {
+    const tree = render({ 6: "q" });
+    let item = null;
+    walk(tree, (el) => { if (!item && typeof el.props?.className === "string" && el.props.className.includes("rd-q-item") && el.props.className.includes("rd-q-err")) item = el });
+    ok("质量页：错误诊断可点击", Boolean(item));
+    if (item) {
+      item.props.onClick({});
+      ok("点诊断定位：选中 subject 节点并切到属性页", states[7].length === 1 && states[7][0] === "n1" && states[6] === "props",
+        JSON.stringify({ sel: states[7], tab: states[6] }));
+    }
+  }
+
   // 7 种形状都要真的渲染出对应 SVG 元素
   const tree = render({ 7: [] });
   ok("7 种形状各渲染出对应图元", count(tree, "polygon") >= 2 && count(tree, "ellipse") >= 1 && count(tree, "rect") >= 5, `rect=${count(tree, "rect")} polygon=${count(tree, "polygon")} ellipse=${count(tree, "ellipse")}`);
@@ -1013,6 +1050,150 @@ console.log("\n== 15. 完成进度（progress）==");
   // 渲染：Mermaid 带进度
   const mm = await tools.roadmap_render.execute({ root: pRoot, format: "mermaid" }, exec);
   ok("Mermaid 节点标签包含进度", mm.text.includes("进度 60%") || mm.text.includes("进度 60"));
+}
+
+// ── 16. 质量闸门：validate / 档位 / 悬空边 ─────────────────────────
+console.log("\n== 16. 质量闸门：validate / 档位 / 悬空边 ==");
+{
+  const qRoot = path.join(work, "qproj");
+  await fsp.mkdir(qRoot, { recursive: true });
+  await tools.roadmap_init.execute({ root: qRoot, title: "GI03 耐药分型" }, exec);
+  const add = (args) => tools.roadmap_node_add.execute({ root: qRoot, ...args }, exec);
+  const link = (from, to, type = "serial") => tools.roadmap_link.execute({ root: qRoot, from, to, type }, exec);
+  const val = (quality) => tools.roadmap_validate.execute({ root: qRoot, quality }, exec);
+
+  const n1 = await add({ title: "原始数据接收", track: "数据", tool: "bcl2fastq", outputs: ["raw_reads.fastq"], status: "done" });
+  const n2 = await add({ title: "质控", track: "数据", tool: "fastp", inputs: ["raw_reads.fastq"], outputs: ["clean_reads.fastq"] });
+  const n3 = await add({ title: "组装", track: "组装", tool: "flye", inputs: ["clean_reads.fastq"], outputs: ["contigs.fasta"] });
+  const n4 = await add({ title: "耐药分型", track: "分析", tool: "abricate", inputs: ["contigs.fasta"], outputs: ["amr.tsv"] });
+  await link(n1.node.id, n2.node.id);
+  await link(n2.node.id, n3.node.id);
+  await link(n3.node.id, n4.node.id);
+
+  const clean = await val("standard");
+  ok("干净管线：standard 档通过", clean.passed === true && clean.summary.errors === 0);
+  ok("外部输入（raw reads）/ 末端交付物（amr.tsv）不算断链", clean.summary.warnings === 0, JSON.stringify(clean.summary.byCode));
+  ok("validate 返回稳定字段", typeof clean.checkedAt === "string" && Array.isArray(clean.diagnostics) && clean.summary.nodes === 4 && clean.summary.maxDepth === 3);
+  const strictOk = await val("showcase");
+  ok("干净管线：showcase 档也通过", strictOk.passed === true, JSON.stringify(strictOk.summary.byCode));
+
+  // 缺 tool：standard 只警告（仍通过），showcase 升级为 error
+  const n5 = await add({ title: "可视化", track: "报告", inputs: ["amr.tsv"], outputs: ["amr.pdf"] });
+  await link(n4.node.id, n5.node.id);
+  const std = await val("standard");
+  ok("缺 tool 的步骤：standard 档只警告、仍通过",
+    std.passed === true && std.diagnostics.some((d) => d.code === "RM_STEP_NO_TOOL" && d.severity === "warning"));
+  const strict = await val("showcase");
+  ok("缺 tool 的步骤：showcase 档升级为 error、不通过",
+    strict.passed === false && strict.diagnostics.some((d) => d.code === "RM_STEP_NO_TOOL" && d.severity === "error"));
+  ok("draft 档不展示 warning", (await val("draft")).summary.warnings === 0);
+
+  // 重复标题 / 串联成环 / 进度与状态矛盾
+  const n6 = await add({ title: "质控", track: "数据", tool: "fastqc" });
+  const dup = await val("standard");
+  ok("重复标题：报 error 且定位到新节点",
+    dup.passed === false && dup.diagnostics.some((d) => d.code === "RM_DUP_TITLE" && d.subject.id === n6.node.id && d.severity === "error"));
+  ok("重复标题：错误排在警告前面", dup.diagnostics[0].severity === "error");
+
+  const n7 = await add({ title: "结果复核", track: "验证", tool: "人工复核", inputs: ["amr.pdf"] });
+  await link(n5.node.id, n7.node.id);
+  await link(n7.node.id, n3.node.id);
+  const cyc = await val("standard");
+  ok("串联成环：报 RM_CYCLE_UNMARKED error",
+    cyc.diagnostics.some((d) => d.code === "RM_CYCLE_UNMARKED" && d.severity === "error"));
+
+  await tools.roadmap_node_update.execute({ root: qRoot, node: n2.node.id, status: "planned", progress: { percent: 50 } }, exec);
+  const mism = await val("standard");
+  ok("进度 50% 但状态 planned：报 RM_PROGRESS_STATUS",
+    mism.diagnostics.some((d) => d.code === "RM_PROGRESS_STATUS" && d.subject.id === n2.node.id));
+
+  // 手工改坏的悬空边：不再静默丢弃
+  const qFile = rm.roadmapPath(qRoot);
+  const raw = JSON.parse(await fsp.readFile(qFile, "utf8"));
+  raw.edges.push({ id: "e_bad", from: "n1", to: "ghost", type: "serial", label: "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+  await fsp.writeFile(qFile, JSON.stringify(raw, null, 2));
+  const dq = await val("standard");
+  ok("手工改坏的悬空边：报 RM_DANGLING_EDGE（不再静默丢弃）",
+    dq.diagnostics.some((d) => d.code === "RM_DANGLING_EDGE" && d.severity === "error"));
+  const loaded = await rm.loadRoadmap(qRoot);
+  ok("invalidEdges 不可枚举（不会被写回文件）",
+    loaded.invalidEdges.length === 1 && !JSON.stringify(loaded).includes("e_bad"));
+  await add({ title: "临时节点", track: "其他", tool: "—" });
+  const after = await val("standard");
+  ok("任意一次写操作后坏边被清理、不再报悬空", !after.diagnostics.some((d) => d.code === "RM_DANGLING_EDGE"));
+
+  const shown = await tools.roadmap_show.execute({ root: qRoot }, exec);
+  ok("roadmap_show 内嵌 standard 档质量诊断（画布无需二次请求）",
+    shown.roadmap.quality && shown.roadmap.quality.quality === "standard" &&
+    typeof shown.roadmap.quality.summary.errors === "number" && Array.isArray(shown.roadmap.quality.diagnostics));
+
+  const uninit = await tools.roadmap_validate.execute({ root: path.join(work, "no-such") }, exec);
+  ok("未初始化时温和返回（不抛错）", uninit.initialized === false && uninit.passed === false && /roadmap_init/.test(uninit.hint));
+}
+
+// ── 17. AI 生成：生成 → 校验 → 回灌修复 → 闸门 ────────────────────
+console.log("\n== 17. AI 生成：质量闸门与修复循环 ==");
+{
+  const ui = await import(path.join(pkg, "engines", "roadmap-ui.mjs"));
+  const spec = (nodes, edges = []) => JSON.stringify({ doc: { title: "AI 路线图" }, nodes, edges });
+  // 「坏」规格：串联成环（a→b→a），validate 会报 RM_CYCLE_UNMARKED。
+  // 注意不能用「两个同名节点」当坏例：applySpec 的 matchTitle 幂等会把第二个合并进第一个。
+  const bad = spec([
+    { ref: "a", title: "质控", tool: "fastp", outputs: ["clean.fastq"] },
+    { ref: "b", title: "组装", tool: "flye", inputs: ["clean.fastq"], outputs: ["asm.fasta"] },
+  ], [{ from: "a", to: "b" }, { from: "b", to: "a" }]);
+  const good = spec([
+    { ref: "a", title: "质控", tool: "fastp", outputs: ["clean.fastq"] },
+    { ref: "b", title: "组装", tool: "flye", inputs: ["clean.fastq"] },
+  ], [{ from: "a", to: "b" }]);
+
+  const makeMock = (texts) => {
+    const queue = texts.slice();
+    const prompts = [];
+    return {
+      prompts,
+      llm: {
+        async *stream(req) {
+          prompts.push(req.messages[0].content[0].text);
+          const t = queue.shift();
+          yield { type: "text-delta", text: t === undefined ? "" : t };
+        },
+      },
+    };
+  };
+  const mk = (gRoot, mock, ai = {}) => ui.makeHandlers(
+    { roadmapRoot: gRoot, ai: { model: { provider: "mock", model: "mock-1" }, ...ai } },
+    { get: (k) => (k === "llm" ? mock.llm : null) },
+  );
+
+  // 1) 第一轮重复标题（error）→ 诊断回灌 → 第二轮修好
+  const g1 = path.join(work, "gen1");
+  await fsp.mkdir(g1, { recursive: true });
+  const m1 = makeMock([bad, good]);
+  const out1 = await mk(g1, m1).generate({ root: g1, goal: "从 reads 到组装" });
+  ok("两轮生成：第一版有错 → 自动修复后通过",
+    out1.ok === true && out1.passed === true && out1.attempts === 2, `attempts=${out1.attempts} passed=${out1.passed}`);
+  ok("修复轮把结构化诊断（错误码）回灌进提示词",
+    m1.prompts.length === 2 && /RM_CYCLE_UNMARKED/.test(m1.prompts[1]) && /只修被诊断/.test(m1.prompts[1]));
+  ok("通过后落盘，可读回 2 个节点", out1.roadmap.nodes.length === 2 && out1.quality.summary.errors === 0);
+
+  // 2) 一直不达标：gate=warn（默认）→ 落盘最佳草稿但 passed=false
+  const g2 = path.join(work, "gen2");
+  await fsp.mkdir(g2, { recursive: true });
+  const m2 = makeMock([bad, bad, bad]);
+  const out2 = await mk(g2, m2).generate({ root: g2, goal: "x", repair: 2 });
+  ok("修复 2 轮仍不达标：落盘草稿但 passed=false（gate=warn）",
+    out2.ok === true && out2.applied === true && out2.passed === false && out2.attempts === 3,
+    `attempts=${out2.attempts} passed=${out2.passed}`);
+  ok("不达标草稿的诊断随响应返回", out2.diagnostics.some((d) => d.code === "RM_CYCLE_UNMARKED"));
+
+  // 3) gate=block：不落盘
+  const g3 = path.join(work, "gen3");
+  await fsp.mkdir(g3, { recursive: true });
+  const m3 = makeMock([bad, bad, bad]);
+  const out3 = await mk(g3, m3, { gate: "block" }).generate({ root: g3, goal: "x", repair: 1 });
+  const g3Exists = await fsp.stat(rm.roadmapPath(g3)).then(() => true, () => false);
+  ok("gate=block：质量不达标时拒绝落盘", out3.ok === false && out3.applied === false && g3Exists === false);
 }
 
 // ── 收尾 ────────────────────────────────────────────────────────────

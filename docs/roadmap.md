@@ -60,6 +60,7 @@
 | `roadmap_apply` | **AI 辅助生成 / 批量导入**：一次原子事务里按 spec 批量建节点 + 连边。 |
 | `roadmap_layout` | 画布布局：`auto`（列=上下游深度，行=泳道）/ `manual`（写入拖拽坐标）+ 视口。 |
 | `roadmap_render` | 渲染为 `mermaid` 或 `dot` 文本（可直接贴进 README / 论文方法学附图）。 |
+| `roadmap_validate` | **质量闸门**：确定性诊断（不调用模型），三档 `draft/standard/showcase`，返回错误码/级别/定位/修法。 |
 
 所有工具返回结构化 JSON（`outputSchema`），可作后续分析/写作的结构化输入。
 
@@ -86,12 +87,86 @@
    `mode: "merge"`（默认）按 `id` / `ref` / **同名 title** 认领已有节点 → 重复生成是**幂等**的
    （只更新、不重复建节点/边），适合"再扩一版"。`mode: "replace"` 先清空再重建（历史保留）。
 
-2. **画布上的「AI 生成」按钮**：宿主侧直接发起一次 LLM 调用（`roadmap-ui` 的 `ai.model`
-   显式指定；缺省回落全局默认模型），要求模型只输出上面的 JSON 规格，解析后
-   **原子落盘**（`author: ai`）。等价于 scientific-reviewer 的"引擎侧独立调用"模式。
+2. **画布上的「AI 生成」按钮**：宿主侧发起 LLM 调用（`roadmap-ui` 的 `ai.model`
+   显式指定；缺省回落全局默认模型），要求模型只输出 JSON 规格，然后走**有界修复循环**：
+   生成 → `validate` → 把诊断回灌给模型「只修被点名的问题」→ 再校验（最多 `ai.repairRounds`
+   轮，默认 2；诊断不再减少就停），最后**只保留诊断最少的那一版**原子落盘（`author: ai`）。
+   等价于 scientific-reviewer 的"引擎侧独立调用"模式。
 
 3. **「复制提示词给会话」**：不依赖任何模型配置 —— 把"目标 + 当前路线图 + 关系语义 + JSON
    结构"渲染成一段提示词，粘贴回 DSH 会话，由会话里的 agent 调 `roadmap_apply` 落盘。
+
+## 质量闸门（validate）
+
+路线图最容易出的问题不是"画不出来"，而是**画出来是错的**：同名节点让"按标题幂等合并"
+认错对象、串联成环让一批步骤互相等待、中间产物断链、步骤没写工具所以不可复现。这些问题
+在画布上肉眼很难发现，所以 `validate` 把它们变成**确定性的、可复算的诊断**（参考 archify 的
+`validate --quality` 契约：稳定错误码 + severity + subject 定位 + 可执行修法）。
+
+### 三档质量
+
+| 档位 | 展示 | `passed` 条件 | 预算 |
+|------|------|---------------|------|
+| `draft` 草稿 | 只有 error | 0 error | 不限 |
+| `standard` 标准（默认） | error + warning | 0 error | 24 节点 / 12 层 / 8 泳道 |
+| `showcase` 严格 | error + warning | 0 error **且** 0 warning | 12 节点 / 8 层 / 6 泳道；步骤缺 tool、缺 IO 升级为 error |
+
+### 诊断码
+
+| 错误码 | 默认级别 | 触发条件 |
+|--------|----------|----------|
+| `RM_DANGLING_EDGE` | error | 边引用了不存在的节点（读取时丢弃，但**会被报出来**，不再静默） |
+| `RM_DUP_TITLE` | error | 两个节点标题相同（会让按 title 幂等合并且认错对象） |
+| `RM_DUP_EDGE` | error | 同 `from/to/type` 的重复边 |
+| `RM_SELF_LOOP_TYPE` | error | 自环用了 `serial`/`parallel`（只允许 `feedback`/`loop`） |
+| `RM_CYCLE_UNMARKED` | error | 回路里没有 `feedback`/`loop` 边：串联成环 = 这批步骤永远开始不了 |
+| `RM_ISOLATED_NODE` | warning | 孤立节点（没有任何上下游） |
+| `RM_NO_ROOT` | warning | 没有起点（所有节点都有上游） |
+| `RM_MULTI_ROOT` | warning | 起点多于 1（仅 `showcase`） |
+| `RM_ARTIFACT_NO_PRODUCER` | warning | 中间产物无生产者（**外部输入豁免**：消费者是起点节点时不算） |
+| `RM_ARTIFACT_NO_CONSUMER` | warning | 中间产物无消费者（**末端交付物豁免**：生产者是叶子节点时不算） |
+| `RM_STEP_NO_TOOL` | warning→error* | 步骤既没有 `tool` 也没有 `command`（不可复现） |
+| `RM_STEP_NO_IO` | warning→error* | 步骤既没有 `inputs` 也没有 `outputs`（无法串成数据流） |
+| `RM_PROGRESS_STATUS` | warning | 进度与状态矛盾（planned 却有进度 / done 却没到 100%） |
+| `RM_TOO_MANY_NODES` / `RM_TOO_DEEP` / `RM_TRACK_SPREAD` | warning | 节点数 / 最长链 / 泳道数超档位预算 |
+| `RM_FEEDBACK_FORWARD` | warning | `feedback` 边指向更下游的节点（语义上其实是串联） |
+| `RM_INPUT_NOT_UPSTREAM` | warning | 输入产物的生产者不在该节点的上游（数据流接错） |
+| `RM_EMPTY` | warning | 空路线图 |
+
+\* `showcase` 档下升级为 error。
+
+### 诊断的形态
+
+```json
+{
+  "code": "RM_STEP_NO_TOOL",
+  "severity": "warning",
+  "subject": { "kind": "node", "id": "n5", "label": "基因预测" },
+  "message": "步骤「基因预测」没有登记 tool / command（不可复现）",
+  "fix": "补 tool（如 prodigal）与可复制的 command；纯人工步骤可在 strategy 里写明「人工」"
+}
+```
+
+`subject.kind` ∈ `node / edge / artifact / graph`，画布「质量」页点一条诊断就直接选中对应
+节点或边并切到属性页——**看到问题就能改**。
+
+### 三条入口，同一套判定
+
+- `roadmap_validate`（agent 工具）：改完图、写论文/交付之前调用，`passed` 即闸门结论；
+- `GET` 等价的 `/dsh-science/roadmap/validate`（面板「质量」页，可切档位重算）；
+- `roadmap_show` / `roadmapView` **内嵌**一份 `standard` 档结果（`roadmap.quality`），画布
+  工具栏的质量徽标因此随每次改动自动更新，不需要额外请求。
+
+### AI 生成的闸门
+
+`generate` 只在**最后一版 0 error** 时才返回 `passed: true`；不达标时：
+
+- `ai.gate: warn`（默认）→ 仍落盘**诊断最少**的那一版草稿，响应里 `passed: false` +
+  `diagnostics`，面板提示"质量闸门未通过，打开「质量」页逐条修"；
+- `ai.gate: block` → 拒绝落盘（`ok: false, applied: false`），原有路线图不受影响。
+
+`ai.repairRounds`（默认 2）控制回灌修复的轮数，诊断不再减少就提前停——不会为了"改到通过"
+把真实的步骤和依赖删掉。
 
 ## Web 画布
 
@@ -169,8 +244,11 @@ DSH 桌面端（Electron）页面 origin 是 `dsh-app://app`，主进程转发�
   自动布局的"列"只由串联/并联决定（反馈/循环是回边，不会把列无限拉长）；列数超过换行阈值后
   按带折行（蛇形），带内泳道按深度区间装箱，避免泳道把画布撑高。缩放较小时自动隐藏边标签与
   节点副标题，避免 20+ 条标签糊满画布。
-- 校验失败抛 `ERR_VALIDATION`（非法枚举/颜色/形状/重复边/自环约束），缺节点抛
-  `ERR_NOT_FOUND`，未初始化抛 `ERR_NOT_INIT`。
+- 写路径校验失败抛 `ERR_VALIDATION`（非法枚举/颜色/形状/重复边/自环约束），缺节点抛
+  `ERR_NOT_FOUND`，未初始化抛 `ERR_NOT_INIT`；而**图质量问题**（成环、断链、缺工具……）
+  不抛错，由 `roadmap_validate` 以诊断形式返回——写不进去是错误，写得进去但不对是诊断。
+- 悬空边在读取时被丢弃，同时记在不可枚举的 `doc.invalidEdges` 上：`validate` 能报
+  `RM_DANGLING_EDGE`，但 `JSON.stringify` / 对象展开都看不到它，因此不会被写回文件。
 - `roadmap_apply` 的 `replace` 会清空重建（历史仍在 `history`），慎用。
 - AI 生成受 `ai.maxNodes`（默认 40）与 `ai.timeoutMs`（默认 180s）约束；模型输出解析失败
   时不会落盘，会提示改用"复制提示词"通路。

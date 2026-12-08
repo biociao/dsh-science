@@ -80,6 +80,12 @@ const rdCSS = `
 .rd-prog-node .rd-bar{min-width:56px;height:6px}
 .rd-prog-name{font-size:11px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rd-prog-pct{font-size:11px;color:var(--dsw-alias-label-secondary);min-width:34px;text-align:right}
+.rd-q-item{border:1px solid var(--dsw-alias-border-l2);border-radius:8px;padding:6px 8px;margin-top:6px;display:flex;flex-direction:column;gap:3px;cursor:pointer}
+.rd-q-item:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.rd-q-err{border-left:3px solid var(--dsw-alias-state-error-primary,#ef4444)}
+.rd-q-warn{border-left:3px solid var(--dsw-alias-state-warn-primary,#f59e0b)}
+.rd-q-code{font-size:10px;font-family:ui-monospace,Menlo,monospace;color:var(--dsw-alias-label-tertiary)}
+.rd-q-big{font-size:20px;font-weight:600;line-height:26px}
 `
 
 const rdApi = (method, body) =>
@@ -94,6 +100,7 @@ const rdStatusLabel = { planned: "计划", running: "进行中", blocked: "受�
 const rdStatusColor = { planned: "#94a3b8", running: "#3b82f6", blocked: "#ef4444", done: "#22c55e", dropped: "#a1a1aa" }
 const rdEdgeLabel = { serial: "串联", parallel: "并联", feedback: "反馈", loop: "循环" }
 const rdEdgeColor = { serial: "#64748b", parallel: "#0ea5e9", feedback: "#ef4444", loop: "#a855f7" }
+const rdQualityLabel = { draft: "草稿", standard: "标准", showcase: "严格" }
 const rdShapes = ["box", "round", "pill", "diamond", "hexagon", "circle", "note"]
 const rdShapeLabel = { box: "矩形", round: "圆角", pill: "胶囊", diamond: "菱形", hexagon: "六边形", circle: "圆形", note: "注释" }
 const rdPalette = ["#4f8ef7", "#22c55e", "#f59e0b", "#ef4444", "#a855f7", "#06b6d4", "#64748b", "#ec4899"]
@@ -384,6 +391,9 @@ function RdPage(props) {
   const [sideOpen, setSideOpen] = React.useState(true)
   // 自动布局样式：compact 紧凑蛇形 / horizontal 横向泳道 / vertical 纵向阶段
   const [layoutStyle, setLayoutStyle] = React.useState("compact")
+  // 质量闸门：手动重算的档位与结果（rev 对齐；不手动算时用 show 内嵌的 standard 结果）
+  const [qLevel, setQLevel] = React.useState("standard")
+  const [qResult, setQResult] = React.useState(null)
 
   const canvasRef = React.useRef(null)
   const dragRef = React.useRef(null)
@@ -777,10 +787,26 @@ function RdPage(props) {
 
   const aiGenerate = async () => {
     if (!aiGoal.trim()) { setErr("请先填写研究目标"); return }
-    const r = await wrap("AI 生成中…", () => rdApi("generate", { root, goal: aiGoal, mode: aiMode }))
+    const r = await wrap("AI 生成中…（生成 → 校验 → 修复）", () => rdApi("generate", { root, goal: aiGoal, mode: aiMode, quality: qLevel }))
     if (r) {
       if (r.roadmap) { setRm(r.roadmap); const p = {}; for (const n of r.roadmap.nodes) p[n.id] = { x: n.pos.x, y: n.pos.y }; setPositions(p) }
-      setOkMsg(`已生成：新建 ${r.result.created.length} / 更新 ${r.result.updated.length} 节点，新增 ${r.result.edgesAdded.length} 关系（模型 ${r.model.provider}/${r.model.model}）`)
+      const q = r.quality
+      const base = `已生成：新建 ${r.result.created.length} / 更新 ${r.result.updated.length} 节点，新增 ${r.result.edgesAdded.length} 关系（模型 ${r.model.provider}/${r.model.model}，${r.attempts} 轮）`
+      setQResult(null)
+      if (q && !r.passed) {
+        setErr(`${base}。质量闸门未通过：${q.summary.errors} error / ${q.summary.warnings} warning —— 打开「质量」页逐条修（点诊断可直接定位节点）`)
+      } else {
+        setOkMsg(`${base}。质量通过（${q ? q.quality : "standard"} 档：0 error${q ? " / " + q.summary.warnings + " warning" : ""}）`)
+      }
+    }
+  }
+
+  // 手动重算质量诊断（换档位时用；standard 结果已内嵌在 show 里，不必每次请求）
+  const runValidate = async () => {
+    const r = await wrap("校验中…", () => rdApi("validate", { root, quality: qLevel }))
+    if (r) {
+      setQResult(r)
+      setOkMsg(`校验完成（${r.quality} 档）：${r.summary.errors} error / ${r.summary.warnings} warning` + (r.passed ? " · 通过" : " · 未通过"))
     }
   }
 
@@ -891,12 +917,29 @@ function RdPage(props) {
   const stats = (rm && rm.stats) || null
   const io = (rm && rm.io) || null
   const prog = rm ? rdProgressOf(rm) : null
+  // 质量诊断：默认用 show 返回里内嵌的 standard 档结果；在「质量」页手动重算（换档位）时
+  // 以 rev 对齐，图一改（rev 变化）就自动回落到内嵌结果，不会显示过期的诊断。
+  const qEmbedded = (rm && rm.quality) || null
+  const qView = qResult && rm && qResult.rev === rm.rev ? qResult : qEmbedded
+  const qErrors = qView && qView.summary ? qView.summary.errors : 0
+  const qWarnings = qView && qView.summary ? qView.summary.warnings : 0
   const transferByEdge = new Map(((io && io.transfers) || []).map((t) => [t.edge, t.artifacts]))
 
   const toolbar = h("div", { className: "rd-head" },
     h("span", { className: "rd-title" }, "技术路线图"),
     rm ? h("span", { className: "rd-count" }, nodes.length + " 节点 / " + edges.length + " 关系" + (io ? " / " + io.artifacts.length + " 产物" : "")) : null,
     stats && stats.cycleCount ? h("span", { className: "rd-count", style: { color: "var(--dsw-alias-state-warn-primary)" } }, "回路 " + stats.cycleCount) : null,
+    // 质量闸门徽标：点开「质量」页看逐条诊断（standard 档，随每次改动自动更新）
+    qView ? h("span", {
+      className: "rd-count",
+      style: {
+        cursor: "pointer",
+        color: qErrors ? "var(--dsw-alias-state-error-primary,#ef4444)"
+          : qWarnings ? "var(--dsw-alias-state-warn-primary)" : "var(--dsw-alias-state-success-primary,#22c55e)",
+      },
+      title: "质量闸门：" + qErrors + " error / " + qWarnings + " warning（点击打开「质量」页）",
+      onClick: () => setTab("q"),
+    }, qErrors ? "质量 " + qErrors + " 错" : qWarnings ? "质量 " + qWarnings + " 警告" : "质量通过") : null,
     // 总进度：所有"已知进度"节点的平均值（未记录进度的不计入），鼠标悬停看样本合计
     prog && prog.overall !== null ? h("div", {
       className: "rd-overall",
@@ -1384,15 +1427,72 @@ function RdPage(props) {
       : h("div", { className: "rd-empty" }, "还没有步骤。"),
   )
 
+  // ── 质量面板：确定性诊断（错误码 + 定位 + 修法），点诊断直接跳到节点/边 ──
+  const sideQ = h("div", null,
+    h("div", { className: "rd-row" },
+      h("select", {
+        className: "rd-select", value: qLevel,
+        title: "质量档位：草稿只看硬错误；标准 0 error 通过；严格要求 0 error 且 0 warning",
+        onChange: (e) => { setQLevel(e.target.value); setQResult(null) },
+      },
+        h("option", { value: "draft" }, "草稿（只看硬错误）"),
+        h("option", { value: "standard" }, "标准（0 error 通过）"),
+        h("option", { value: "showcase" }, "严格（0 error 且 0 warning）")),
+      h("button", { className: "rd-btn", disabled: !!busy || !root, onClick: runValidate }, "重新校验"),
+    ),
+    !qView ? h("div", { className: "rd-empty" }, "宿主未返回质量诊断（需要重启 DSH 载入新引擎）。")
+      : h("div", null,
+        h("div", { className: "rd-row", style: { marginTop: 8 } },
+          h("div", {
+            className: "rd-q-big",
+            style: { color: qView.passed ? "var(--dsw-alias-state-success-primary,#22c55e)" : "var(--dsw-alias-state-error-primary,#ef4444)" },
+          }, qView.passed ? "通过" : "未通过"),
+          h("div", { style: { flex: 1 } }),
+          h("span", { className: "rd-count" }, qView.summary.errors + " error"),
+          h("span", { className: "rd-count" }, qView.summary.warnings + " warning"),
+        ),
+        h("div", { className: "rd-meta", style: { marginTop: 4 } },
+          "档位 " + (rdQualityLabel[qView.quality] || qView.quality) +
+          " · " + qView.summary.nodes + " 节点 / " + qView.summary.tracks + " 泳道 / 最长链 " + qView.summary.maxDepth + " 层 / " + qView.summary.artifacts + " 产物"),
+        qView.quality === "showcase" && qView.summary.errors === 0 && qView.summary.warnings > 0
+          ? h("div", { className: "rd-meta", style: { marginTop: 4, color: "var(--dsw-alias-state-warn-primary)" } },
+            "严格档要求 0 warning，所以这些警告也算未通过；只关心硬错误时可切到「标准」档。")
+          : null,
+        ((qView.diagnostics || []).length
+          ? qView.diagnostics.map((d, i) => h("div", {
+            className: "rd-q-item " + (d.severity === "error" ? "rd-q-err" : "rd-q-warn"),
+            key: d.code + ":" + i,
+            title: d.subject && d.subject.id ? "点击定位 " + d.subject.id : "",
+            onClick: () => {
+              if (!d.subject) return
+              if (d.subject.kind === "node") { setSel([d.subject.id]); setSelEdge(""); setTab("props") }
+              else if (d.subject.kind === "edge" && d.subject.id) { setSelEdge(d.subject.id); setSel([]); setTab("props") }
+            },
+          },
+            h("div", { className: "rd-row" },
+              h("span", { className: "rd-q-code" }, d.code),
+              h("div", { style: { flex: 1 } }),
+              h("span", { className: "rd-meta" }, d.severity === "error" ? "错误" : "警告"),
+            ),
+            h("div", { className: "rd-node-label", style: { fontSize: 12, textAlign: "left" } }, d.message),
+            d.fix ? h("div", { className: "rd-meta" }, "修法：" + d.fix) : null,
+          ))
+          : h("div", { className: "rd-empty" }, "没有发现问题。")),
+        h("div", { className: "rd-meta", style: { marginTop: 10 } },
+          "质量检查是确定性的（不调用模型）：悬空引用、重复标题、串联成环、孤立节点、产物无生产者/消费者、步骤缺 tool 或 IO、进度与状态矛盾、节点/深度/泳道预算。AI 生成会自动跑一遍并把诊断回灌修复。"),
+      ),
+  )
+
   const side = h("div", { className: "rd-side" },
     h("div", { className: "rd-tabs" },
       h("button", { className: "rd-tab" + (tab === "props" ? " rd-tab-on" : ""), onClick: () => setTab("props") }, "属性"),
       h("button", { className: "rd-tab" + (tab === "prog" ? " rd-tab-on" : ""), onClick: () => setTab("prog") }, "进度"),
+      h("button", { className: "rd-tab" + (tab === "q" ? " rd-tab-on" : ""), onClick: () => setTab("q") }, "质量" + (qErrors ? " " + qErrors : qWarnings ? " " + qWarnings : "")),
       h("button", { className: "rd-tab" + (tab === "ver" ? " rd-tab-on" : ""), onClick: () => { setTab("ver"); if (selNode && versions === null) loadVersions() } }, "版本"),
       h("button", { className: "rd-tab" + (tab === "io" ? " rd-tab-on" : ""), onClick: () => setTab("io") }, "数据流"),
       h("button", { className: "rd-tab" + (tab === "ai" ? " rd-tab-on" : ""), onClick: () => setTab("ai") }, "AI 生成"),
     ),
-    tab === "props" ? sideProps : tab === "prog" ? sideProg : tab === "ver" ? sideVer : tab === "io" ? sideIo : sideAi,
+    tab === "props" ? sideProps : tab === "prog" ? sideProg : tab === "q" ? sideQ : tab === "ver" ? sideVer : tab === "io" ? sideIo : sideAi,
   )
 
   return h("div", { className: "rd" },

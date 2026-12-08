@@ -1003,6 +1003,11 @@ function rmReqRes({ method, url, headers = {}, body }) {
 }
 const rmShowHttp = JSON.parse((await rmReqRes({ method: "POST", url: "/dsh-science/roadmap/show", headers: wbHdr, body: { root: rmRoot } }))._body);
 ok("roadmap-ui: show 返回画布数据（含带坐标的节点）", rmShowHttp.ok === true && rmShowHttp.roadmap.nodes.length === 4 && rmShowHttp.roadmap.nodes[0].pos !== undefined);
+ok("roadmap-ui: show 内嵌 standard 档质量诊断（画布徽标无需二次请求）",
+  rmShowHttp.roadmap.quality && rmShowHttp.roadmap.quality.quality === "standard" && typeof rmShowHttp.roadmap.quality.summary.errors === "number");
+const rmValHttp = JSON.parse((await rmReqRes({ method: "POST", url: "/dsh-science/roadmap/validate", headers: wbHdr, body: { root: rmRoot, quality: "showcase" } }))._body);
+ok("roadmap-ui: validate 路由返回严格档诊断（HTTP ok 与闸门 passed 分离）",
+  rmValHttp.ok === true && rmValHttp.quality === "showcase" && typeof rmValHttp.passed === "boolean" && Array.isArray(rmValHttp.diagnostics));
 const rmUpdHttp = JSON.parse((await rmReqRes({ method: "POST", url: "/dsh-science/roadmap/node-update", headers: wbHdr, body: { root: rmRoot, node: rmA.node.id, patch: { shape: "diamond", color: "#22c55e" } } }))._body);
 ok("roadmap-ui: node-update 改形状/颜色 → 追加新版本", rmUpdHttp.ok === true && rmUpdHttp.node.shape === "diamond" && rmUpdHttp.node.color === "#22c55e" && rmUpdHttp.version.change === "update" && rmUpdHttp.version.changed.includes("shape"));
 const rmPromptHttp = JSON.parse((await rmReqRes({ method: "POST", url: "/dsh-science/roadmap/prompt", headers: wbHdr, body: { root: rmRoot, goal: "耐药分型" } }))._body);
