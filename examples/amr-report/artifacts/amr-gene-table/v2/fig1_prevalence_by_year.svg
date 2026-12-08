@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="420" viewBox="0 0 720 420" role="img">
+<rect width="720" height="420" fill="#ffffff"/>
+<text x="88" y="36" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="20" font-weight="600" fill="#1c2430">图 1 · 2023 与 2025 年 blaKPC 阳性率</text>
+<line x1="88" y1="356.0" x2="672" y2="356.0" stroke="#e3e8ef"/>
+<text x="78" y="360.0" text-anchor="end" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">0%</text>
+<line x1="88" y1="297.6" x2="672" y2="297.6" stroke="#e3e8ef"/>
+<text x="78" y="301.6" text-anchor="end" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">10%</text>
+<line x1="88" y1="239.2" x2="672" y2="239.2" stroke="#e3e8ef"/>
+<text x="78" y="243.2" text-anchor="end" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">20%</text>
+<line x1="88" y1="180.8" x2="672" y2="180.8" stroke="#e3e8ef"/>
+<text x="78" y="184.8" text-anchor="end" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">30%</text>
+<line x1="88" y1="122.4" x2="672" y2="122.4" stroke="#e3e8ef"/>
+<text x="78" y="126.4" text-anchor="end" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">40%</text>
+<line x1="88" y1="64.0" x2="672" y2="64.0" stroke="#e3e8ef"/>
+<text x="78" y="68.0" text-anchor="end" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">50%</text>
+<line x1="88" y1="356" x2="672" y2="356" stroke="#1c2430"/>
+<rect x="161.5" y="230.7" width="110" height="125.3" rx="6" fill="#8aa4c8"/>
+<text x="216.5" y="220.7" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="16" font-weight="600" fill="#1c2430">21.5%</text>
+<text x="216.5" y="382" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="14" fill="#1c2430">2023</text>
+<text x="216.5" y="402" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">44/205</text>
+<rect x="383.4" y="133.1" width="110" height="222.9" rx="6" fill="#2f6feb"/>
+<text x="438.4" y="123.1" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="16" font-weight="600" fill="#1c2430">38.2%</text>
+<text x="438.4" y="382" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="14" fill="#1c2430">2025</text>
+<text x="438.4" y="402" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">79/207</text>
+<text x="36" y="210.0" transform="rotate(-90 36 210.0)" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="13" fill="#6b7686">blaKPC 阳性率</text>
+</svg>

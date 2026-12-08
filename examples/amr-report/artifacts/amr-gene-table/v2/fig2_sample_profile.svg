@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="576" viewBox="0 0 820 576" role="img">
+<rect width="820" height="576" fill="#ffffff"/>
+<text x="150" y="34" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="20" font-weight="600" fill="#1c2430">图 2 · 样本级耐药基因谱（示范子集）</text>
+<text x="150" y="58" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">12 株分离株；纵轴为样本名称，横轴为检出的耐药基因数</text>
+<line x1="150.0" y1="88" x2="150.0" y2="504" stroke="#e3e8ef"/>
+<text x="150.0" y="526" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">0</text>
+<line x1="321.4" y1="88" x2="321.4" y2="504" stroke="#e3e8ef"/>
+<text x="321.4" y="526" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">2</text>
+<line x1="492.9" y1="88" x2="492.9" y2="504" stroke="#e3e8ef"/>
+<text x="492.9" y="526" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">4</text>
+<line x1="664.3" y1="88" x2="664.3" y2="504" stroke="#e3e8ef"/>
+<text x="664.3" y="526" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">6</text>
+<text x="450.0" y="550" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="13" fill="#6b7686">耐药基因数（个）</text>
+<text x="138" y="117.0" text-anchor="end" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="13" fill="#1c2430">CRE-2023-03</text>
+<rect x="150" y="101.0" width="342.9" height="22" rx="4" fill="#8aa4c8"/>
+<text x="500.9" y="117.0" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">4</text>
+<text x="138" y="151.0" text-anchor="end" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="13" fill="#1c2430">CRE-2023-01</text>
+<rect x="150" y="135.0" width="257.1" height="22" rx="4" fill="#8aa4c8"/>
+<text x="415.1" y="151.0" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">3</text>
+<text x="138" y="185.0" text-anchor="end" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="13" fill="#1c2430">CRE-2023-05</text>
+<rect x="150" y="169.0" width="257.1" height="22" rx="4" fill="#8aa4c8"/>
+<text x="415.1" y="185.0" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">3</text>
+<text x="138" y="219.0" text-anchor="end" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="13" fill="#1c2430">CRE-2023-02</text>
+<rect x="150" y="203.0" width="171.4" height="22" rx="4" fill="#8aa4c8"/>
+<text x="329.4" y="219.0" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">2</text>
+<text x="138" y="253.0" text-anchor="end" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="13" fill="#1c2430">CRE-2023-04</text>
+<rect x="150" y="237.0" width="171.4" height="22" rx="4" fill="#8aa4c8"/>
+<text x="329.4" y="253.0" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">2</text>
+<text x="138" y="287.0" text-anchor="end" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="13" fill="#1c2430">CRE-2023-06</text>
+<rect x="150" y="271.0" width="85.7" height="22" rx="4" fill="#8aa4c8"/>
+<text x="243.7" y="287.0" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">1</text>
+<text x="138" y="321.0" text-anchor="end" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="13" fill="#1c2430">CRE-2025-02</text>
+<rect x="150" y="305.0" width="600.0" height="22" rx="4" fill="#2f6feb"/>
+<text x="758.0" y="321.0" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">7</text>
+<text x="138" y="355.0" text-anchor="end" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="13" fill="#1c2430">CRE-2025-01</text>
+<rect x="150" y="339.0" width="514.3" height="22" rx="4" fill="#2f6feb"/>
+<text x="672.3" y="355.0" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">6</text>
+<text x="138" y="389.0" text-anchor="end" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="13" fill="#1c2430">CRE-2025-05</text>
+<rect x="150" y="373.0" width="514.3" height="22" rx="4" fill="#2f6feb"/>
+<text x="672.3" y="389.0" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">6</text>
+<text x="138" y="423.0" text-anchor="end" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="13" fill="#1c2430">CRE-2025-03</text>
+<rect x="150" y="407.0" width="428.6" height="22" rx="4" fill="#2f6feb"/>
+<text x="586.6" y="423.0" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">5</text>
+<text x="138" y="457.0" text-anchor="end" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="13" fill="#1c2430">CRE-2025-04</text>
+<rect x="150" y="441.0" width="342.9" height="22" rx="4" fill="#2f6feb"/>
+<text x="500.9" y="457.0" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">4</text>
+<text x="138" y="491.0" text-anchor="end" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="13" fill="#1c2430">CRE-2025-06</text>
+<rect x="150" y="475.0" width="257.1" height="22" rx="4" fill="#2f6feb"/>
+<text x="415.1" y="491.0" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">3</text>
+<rect x="622" y="56" width="12" height="12" rx="3" fill="#8aa4c8"/>
+<text x="640" y="66" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">2023</text>
+<rect x="686" y="56" width="12" height="12" rx="3" fill="#2f6feb"/>
+<text x="704" y="66" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', sans-serif" font-size="12" fill="#6b7686">2025</text>
+</svg>

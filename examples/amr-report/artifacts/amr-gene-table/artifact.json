@@ -1,0 +1,83 @@
+{
+  "name": "amr-gene-table",
+  "created": "2026-10-20T02:00:00.000Z",
+  "updatedAt": "2026-11-29T13:26:09Z",
+  "versions": [
+    {
+      "version": 1,
+      "created": "2026-10-20T02:00:00.000Z",
+      "author": "sess-abc",
+      "provenance": {
+        "command": "amrfinder -n data/2025.fna --plus -o results/amr.tsv",
+        "inputs": [
+          "data/2025.fna"
+        ],
+        "inputHashes": [
+          {
+            "path": "data/2025.fna",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "envFile": {
+          "path": "envs/amr.yaml",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "notes": "AMRFinderPlus 3.12.8，数据库 2025-09",
+        "environment": "darwin arm64 / node v22"
+      },
+      "files": [
+        {
+          "path": "amr.tsv",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "size": 20480
+        },
+        {
+          "path": "prevalence.svg",
+          "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "size": 1024
+        }
+      ]
+    },
+    {
+      "version": 2,
+      "created": "2026-11-29T13:26:09Z",
+      "author": "sess-example",
+      "provenance": {
+        "command": "python3 experiments/E01/code/make_amr_figures.py experiments/E01/results/amr_samples.tsv artifacts/amr-gene-table/v2",
+        "inputs": [
+          "experiments/E01/results/amr_samples.tsv"
+        ],
+        "inputHashes": [
+          {
+            "path": "experiments/E01/results/amr_samples.tsv",
+            "sha256": "0e3116379383b0c63d53ebc23132ce1c4f52400e9c16a73b7f02cd84bbe6b0f6",
+            "size": 328
+          }
+        ],
+        "envFile": {
+          "path": "envs/amr.yaml",
+          "sha256": "463f8bce29f25c2ca8aa1eaf408e86fc1f3b4d754fe348c98e9eca6a8e53b12c"
+        },
+        "notes": "按报告评审意见：图 2 改为横向条形图，纵轴显示样本名称；12 株为示范子集，图 1 仍用队列汇总（412 株）。",
+        "environment": "synthetic demo / python3 stdlib"
+      },
+      "files": [
+        {
+          "path": "fig1_prevalence_by_year.svg",
+          "sha256": "b3a25c74a515c043efcf220b6ede29a6810a88d9a61a9b8542aaa8862e9da0e0",
+          "size": 3388
+        },
+        {
+          "path": "fig2_sample_profile.svg",
+          "sha256": "092ceb3d76120b52cf9a39a133cf4292b227a7090117be6353bc0d4f193a2294",
+          "size": 7271
+        },
+        {
+          "path": "amr_samples.tsv",
+          "sha256": "0e3116379383b0c63d53ebc23132ce1c4f52400e9c16a73b7f02cd84bbe6b0f6",
+          "size": 328
+        }
+      ]
+    }
+  ]
+}
