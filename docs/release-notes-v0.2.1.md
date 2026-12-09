@@ -252,17 +252,19 @@ ngs_observe(run_id=…)                   # 协调控制器状态 + 解析执行
   （`requireApproval: false`、`requireHostAccess: false`），或调用时显式传 `approve=false`。
 - **npm 版本跳号**：`0.2.0` → `0.2.1`（`0.3.x` / `0.4.0` / `0.5.0` 只作为开发期版本号
   存在，从未发布）。升级命令不变，`dsh plugin add dsh-science` 拿到的就是 0.2.1。
-- **配套包 `dsh-model-tier` 0.1.1** 同批发布（`0.1.0` 之后累积的 `http-guard` 模块与设置页
-  注入修正）；主包依赖 `^0.1.0`，正常安装即拿到 0.1.1。发布流程里它先于主包发布，版本号
-  必须递增，否则 npm 会以「版本已存在」拒绝。
+- **配套包 `dsh-model-tier` 不随本版本发布**：它是独立维护的配套包，有自己的维护/发布
+  流程，本仓库的 release 工作流只发 `dsh-science`。npm 上它仍是 `0.1.0`，而主包依赖
+  `^0.1.0`，`dsh plugin add dsh-science` 会正常解析到已发布版本。
+  （仓库里 `packages/dsh-model-tier` 的版本号与 `http-guard` 等改动只影响本地构建的
+  tarball 内容，不代表 npm 上已有新版本。）
 - 发布流程：`feat/* → dev → main`，打 annotated tag（`v0.2.1`）推送即触发 npm publish +
   GitHub Release（CI 校验 tag 与 `package.json` 版本一致）。
 - **发布鉴权改为 npm Trusted Publishing（GitHub OIDC）**：仓库不再保存 `NPM_TOKEN`，
   由 `release.yml` 的 `id-token: write` 换一次性发布凭据，npm 自动附 provenance。
-  前置条件是在 npm 为 `dsh-science` 与 `dsh-model-tier` 各配一次 Trusted Publisher
-  （owner `biociao` / repo `dsh-science` / workflow `release.yml`）。这么做也是因为
-  npm 从 2025-11 起只保留 granular token，且 `Bypass 2FA` 的 token 预计 2027-01 起
-  不能再直接 publish。
+  前置条件是在 npm 为 **`dsh-science` 一个包**配一次 Trusted Publisher
+  （owner `biociao` / repo `dsh-science` / workflow `release.yml` / environment 留空）。
+  这么做也是因为 npm 从 2025-11 起只保留 granular token，且 `Bypass 2FA` 的 token
+  预计 2027-01 起不能再直接 publish。
 
 ---
 

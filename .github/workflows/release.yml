@@ -14,13 +14,16 @@
 # OTP 环节；npm CLI 还会自动附上 provenance（SLSA）证明。
 # 参考：https://docs.npmjs.com/trusted-publishers
 #
-# 首次使用前（npm 侧，两个包各配一次；包必须已存在）：
-#   npmjs.com → 包 → Settings → Trusted publishing → GitHub Actions
+# 首次使用前（npm 侧；包必须已存在）：
+#   npmjs.com → dsh-science → Settings → Trusted publishing → GitHub Actions
 #     Organization or user: biociao
 #     Repository:           dsh-science
 #     Workflow filename:    release.yml        （只写文件名，含 .yml）
 #     Environment:          留空
 #   （配置完可以删除仓库 secret NPM_TOKEN：gh secret remove NPM_TOKEN）
+#
+# 发布范围：只有 **dsh-science**。配套包 dsh-model-tier 是独立维护的项目，不在本工作流
+# 打包或发布（dsh-science 的依赖范围 `^0.1.0` 会从 npm 解析它已发布的版本）。
 #
 # 依赖：npm CLI >= 11.5.1（本工作流用 Node 22 + npm@latest；pnpm 自身的 OIDC
 # publish 目前不可用，所以打包用 pnpm、发布用 npm）。
@@ -101,15 +104,13 @@ jobs:
         run: |
           mkdir -p dist
           pnpm pack --pack-destination dist
-          ( cd packages/dsh-model-tier && pnpm pack --pack-destination ../../dist )
       - name: Generate checksums
         run: |
           cd dist
           sha256sum *.tgz > SHA256SUMS
           cat SHA256SUMS
-      - name: Publish dsh-model-tier to npm（OIDC trusted publishing）
-        working-directory: packages/dsh-model-tier
-        run: npm publish --provenance --access public
+      # 只发布 dsh-science：dsh-model-tier 是独立维护的配套包，不在本工作流发布
+      # （npm 侧也因此只需为 dsh-science 配一个 Trusted Publisher）。
       - name: Publish dsh-science to npm（OIDC trusted publishing）
         run: npm publish --provenance --access public
       - name: Create GitHub Release
