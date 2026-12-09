@@ -27,13 +27,20 @@ export function apply(ctx, config) {
         });
         handles.push(handle);
         const call = async (name, args) => {
-          const result = await ctx.tools.execute({
-            name, arguments: args, agent: handle.agent,
-            callId: `compat-${id}-${name}`, signal: AbortSignal.timeout(15000),
-          });
-          assert(!result.isError, `${id}/${name}: ${JSON.stringify(result)}`);
-          passed.push(`${id}/${name} through ToolRuntime`);
-          return result.value;
+          try {
+            const result = await ctx.tools.execute({
+              name, arguments: args, agent: handle.agent,
+              callId: `compat-${id}-${name}`, signal: AbortSignal.timeout(15000),
+            });
+            assert(!result.isError, `${id}/${name}: ${JSON.stringify(result)}`);
+            passed.push(`${id}/${name} through ToolRuntime`);
+            return result.value;
+          } catch (error) {
+            // 批量执行的错误默认只说 "Tool batch execution failed"，定位不到具体工具；
+            // 把工具名与原因拼进消息，失败时能直接看出是哪一步。
+            error.message = `${id}/${name}: ${error.message}`;
+            throw error;
+          }
         };
         if (id === 'science') {
           await call('research_init', { title: 'Compatibility test', question: 'Does DSH load this plugin?' });
