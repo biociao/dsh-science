@@ -146,16 +146,20 @@ export function apply(ctx, config) {
           assert.equal(data.ok, true, `${endpoint}: ${JSON.stringify(data)}`);
           passed.push(`HTTP ${endpoint}`);
         }
-        // NGS 卡片轮询路由是 GET：单独验证（GET + 回环 Host / 同源 Origin）
-        const ngsCwd = path.join(config.workspace, 'ngs-http');
-        await mkdir(ngsCwd, { recursive: true });
-        const ngsHttp = await fetch(`${origin}/dsh-science/ngs/list?cwd=${encodeURIComponent(ngsCwd)}`, {
-          method: 'GET', headers: { origin }, signal: AbortSignal.timeout(5000),
-        });
-        assert.equal(ngsHttp.status, 200, '/dsh-science/ngs/list');
-        const ngsHttpData = await ngsHttp.json();
-        assert.equal(ngsHttpData.ok, true, JSON.stringify(ngsHttpData));
-        passed.push('HTTP GET /dsh-science/ngs/list');
+        // NGS 卡片轮询路由是 GET：单独验证（GET + 回环 Host / 同源 Origin）。
+        // 只有挂了 dsh-science bundle 的 profile 才有这条路由；model-tier 的独立
+        // 验证只装它自己，必须用 config.ngsHttp 显式开启，否则会拿到 404。
+        if (config.ngsHttp) {
+          const ngsCwd = path.join(config.workspace, 'ngs-http');
+          await mkdir(ngsCwd, { recursive: true });
+          const ngsHttp = await fetch(`${origin}/dsh-science/ngs/list?cwd=${encodeURIComponent(ngsCwd)}`, {
+            method: 'GET', headers: { origin }, signal: AbortSignal.timeout(5000),
+          });
+          assert.equal(ngsHttp.status, 200, '/dsh-science/ngs/list');
+          const ngsHttpData = await ngsHttp.json();
+          assert.equal(ngsHttpData.ok, true, JSON.stringify(ngsHttpData));
+          passed.push('HTTP GET /dsh-science/ngs/list');
+        }
       }
       result = { ok: true, passed };
     } catch (error) {

@@ -136,6 +136,7 @@ cat >> "$VERIFY_HOME/cordis.patch.yml" <<EOF
       config:
         workspace: "$TMP/workspace"
         resultFile: "$TMP/runtime-result.json"
+        ngsHttp: true
 EOF
 node "$ROOT/test/verify-runtime.mjs" "$TMP/runtime-result.json"
 
