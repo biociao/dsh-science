@@ -260,9 +260,9 @@ ngs_observe(run_id=…)                   # 协调控制器状态 + 解析执行
 - 发布流程：`feat/* → dev → main`，打 annotated tag（`v0.2.1`）推送即触发 npm publish +
   GitHub Release（CI 校验 tag 与 `package.json` 版本一致）。
 - **发布鉴权改为 npm Trusted Publishing（GitHub OIDC）**：仓库不再保存 `NPM_TOKEN`，
-  由 `release.yml` 的 `id-token: write` 换一次性发布凭据，npm 自动附 provenance。
+  由 `publish.yml` 的 `id-token: write` 换一次性发布凭据，npm 自动附 provenance。
   前置条件是在 npm 为 **`dsh-science` 一个包**配一次 Trusted Publisher
-  （owner `biociao` / repo `dsh-science` / workflow `release.yml` / environment 留空）。
+  （owner `biociao` / repo `dsh-science` / workflow `publish.yml` / environment 留空）。
   这么做也是因为 npm 从 2025-11 起只保留 granular token，且 `Bypass 2FA` 的 token
   预计 2027-01 起不能再直接 publish。
 

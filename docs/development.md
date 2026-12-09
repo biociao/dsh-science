@@ -90,7 +90,7 @@
 29. **大文件与快照测试**：并发 / 锁 / 原子写已由 `scripts/stability-test.mjs` 覆盖
     （并行保存、丢失更新回归、锁超时、死锁 soak、20 轮压力）；仍缺 >1GB 流式哈希与
     manifest 快照测试。
-30. **发布已自动化，但无版本推导**：`ci.yml` / `release.yml` 已覆盖测试、bundle-verify、
+30. **发布已自动化，但无版本推导**：`ci.yml` / `publish.yml` 已覆盖测试、bundle-verify、
     pack、npm publish 与 GitHub Release（tag 触发）；发布鉴权走 **npm Trusted Publishing
     （GitHub OIDC）**，不再依赖长期 `NPM_TOKEN`（npm 从 2025-11 起只保留 granular token，
     且 `Bypass 2FA` token 预计 2027-01 起不能再直接 publish）。版本号仍由人工改

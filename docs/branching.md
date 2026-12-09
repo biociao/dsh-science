@@ -1,7 +1,7 @@
 # 分支模型与发布流程（Git Flow-lite）
 
 > 仓库采用 **main / dev / feat\*** 三层分支模型，配合 tag 触发的自动发布。
-> CI 与发布自动化见 `.github/workflows/ci.yml` 与 `.github/workflows/release.yml`。
+> CI 与发布自动化见 `.github/workflows/ci.yml` 与 `.github/workflows/publish.yml`。
 
 ## 一、分支分工
 
@@ -27,7 +27,7 @@ feat/b ──┼──▶ PR ──▶ dev ──▶ PR(发布) ──▶ main �
 | 提交 / feat 分支 | 本地 `npm test`；修改 preset 后先生成补丁 | 开发者本机 |
 | PR → `dev` / push dev | `npm test` + stability（Node 18/20）+ bundle/preset/router 集成验证（Node 22） | CI（`ci.yml`） |
 | PR → `main` / push main | 上述检查 + **bundle-verify**（真实 DSH 隔离安装、preset schema、运行时检查） | CI（`ci.yml`，DSH 使用 Node 22） |
-| tag `v*`（发布） | 全量检查 + bundle-verify + tag/版本一致性 | CI（`release.yml`） |
+| tag `v*`（发布） | 全量检查 + bundle-verify + tag/版本一致性 | CI（`publish.yml`） |
 
 真实 DSH 门禁固定使用 **`@deepseek-ai/dsh@0.2.0-rc.2`**。
 `npm test` 包含研究/Biomni 引擎、模型分档、科学评审、preset 生成一致性与 schema 检查；
@@ -46,7 +46,7 @@ workflow 与 HTTP 路由，并独立检查 preset 安装/重装及模型路由 b
    git push origin v0.1.1
    ```
 
-3. `release.yml` 自动执行：
+3. `publish.yml` 自动执行：
    - 测试门禁：`npm test` + stability（Node 18/20）+ bundle-verify（Node 22）
    - 校验 tag 与 `package.json` 版本一致（不一致拒绝发布）
    - `pnpm pack` 产出 `dsh-science-<ver>.tgz` + `SHA256SUMS`
