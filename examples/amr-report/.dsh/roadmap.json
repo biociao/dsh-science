@@ -1,0 +1,85 @@
+{
+  "schema": 1,
+  "title": "AMR 监测路线图",
+  "description": "从数据质控到耐药基因流行率估计",
+  "rev": 3,
+  "viewport": {
+    "x": 0,
+    "y": 0,
+    "k": 1
+  },
+  "nodes": [
+    {
+      "id": "n1",
+      "title": "数据质控",
+      "kind": "step",
+      "status": "done",
+      "track": "数据",
+      "tool": "fastp",
+      "progress": {
+        "done": 412,
+        "total": 412,
+        "unit": "株"
+      }
+    },
+    {
+      "id": "n2",
+      "title": "耐药基因注释",
+      "kind": "step",
+      "status": "done",
+      "track": "分析",
+      "tool": "AMRFinderPlus",
+      "progress": {
+        "percent": 100
+      }
+    },
+    {
+      "id": "n3",
+      "title": "共存率估计",
+      "kind": "step",
+      "status": "running",
+      "track": "分析",
+      "tool": "R + boot",
+      "progress": {
+        "done": 48,
+        "total": 120,
+        "unit": "株"
+      }
+    },
+    {
+      "id": "n4",
+      "title": "论文初稿",
+      "kind": "milestone",
+      "status": "planned",
+      "track": "写作"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "type": "serial",
+      "from": "n1",
+      "to": "n2",
+      "label": "质控通过"
+    },
+    {
+      "id": "e2",
+      "type": "serial",
+      "from": "n2",
+      "to": "n3"
+    },
+    {
+      "id": "e3",
+      "type": "feedback",
+      "from": "n3",
+      "to": "n2",
+      "label": "补充样本"
+    },
+    {
+      "id": "e4",
+      "type": "parallel",
+      "from": "n3",
+      "to": "n4"
+    }
+  ]
+}

@@ -1,0 +1,140 @@
+{
+  "schema": 2,
+  "project": {
+    "id": "amr-surveillance",
+    "title": "AMR 耐药基因监测",
+    "domain": "genomics",
+    "status": "active",
+    "created": "2026-10-01T02:00:00.000Z"
+  },
+  "question": {
+    "text": "某三甲医院 2025 年分离的碳青霉烯耐药肠杆菌中，blaKPC 与 blaNDM 的流行率是否显著上升？",
+    "updatedAt": "2026-11-18T05:00:00.000Z"
+  },
+  "hypotheses": [
+    {
+      "id": "H1",
+      "text": "2025 年 blaKPC 阳性率高于 2023 年（≥10 个百分点）",
+      "status": "supported",
+      "created": "2026-10-02T02:00:00.000Z",
+      "updatedAt": "2026-10-20T02:00:00.000Z",
+      "experiments": [
+        "E01"
+      ],
+      "reviews": [
+        "R02"
+      ]
+    },
+    {
+      "id": "H2",
+      "text": "blaNDM 与 blaKPC 在同一菌株中共存的比例 >5%",
+      "status": "testing",
+      "created": "2026-10-10T02:00:00.000Z",
+      "updatedAt": "2026-11-18T02:00:00.000Z",
+      "experiments": [
+        "E02"
+      ],
+      "reviews": [
+        "R01"
+      ]
+    },
+    {
+      "id": "H3",
+      "text": "质粒 IncX3 是 blaNDM 水平转移的主要载体",
+      "status": "proposed",
+      "created": "2026-11-18T02:00:00.000Z",
+      "updatedAt": "2026-11-18T02:00:00.000Z",
+      "experiments": [],
+      "reviews": []
+    }
+  ],
+  "loop": {
+    "phase": "analysis",
+    "iteration": 2,
+    "history": [
+      {
+        "at": "2026-10-01T03:00:00.000Z",
+        "iteration": 0,
+        "phase": "literature",
+        "action": "init",
+        "detail": "建立项目与核心问题"
+      },
+      {
+        "at": "2026-10-02T02:00:00.000Z",
+        "iteration": 0,
+        "phase": "hypothesis",
+        "action": "hypothesis",
+        "detail": "H1：2025 年 blaKPC 阳性率高于 2023 年"
+      },
+      {
+        "at": "2026-10-05T02:00:00.000Z",
+        "iteration": 0,
+        "phase": "experiment",
+        "action": "experiment",
+        "detail": "E01：2023–2025 耐药基因筛查"
+      },
+      {
+        "at": "2026-10-20T02:00:00.000Z",
+        "iteration": 1,
+        "phase": "analysis",
+        "action": "findings",
+        "detail": "E01：2025 阳性率 38.2% vs 2023 年 21.4%；下一轮问题：blaNDM 与 blaKPC 是否共存？"
+      },
+      {
+        "at": "2026-11-18T05:00:00.000Z",
+        "iteration": 2,
+        "phase": "analysis",
+        "action": "review",
+        "detail": "R01 评审 E02，结论 needs-work"
+      }
+    ]
+  },
+  "experiments": [
+    {
+      "id": "E01",
+      "title": "2023–2025 耐药基因筛查",
+      "hypothesis": "H1",
+      "status": "concluded",
+      "created": "2026-10-05T02:00:00.000Z",
+      "updatedAt": "2026-10-20T02:00:00.000Z",
+      "concludedAt": "2026-10-20T02:00:00.000Z",
+      "reviews": [
+        "R02"
+      ]
+    },
+    {
+      "id": "E02",
+      "title": "blaKPC/blaNDM 共存分析",
+      "hypothesis": "H2",
+      "status": "running",
+      "created": "2026-10-25T02:00:00.000Z",
+      "updatedAt": "2026-11-18T02:00:00.000Z",
+      "reviews": [
+        "R01"
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "name": "amr-gene-table",
+      "latestVersion": 2,
+      "updatedAt": "2026-11-29T13:26:37Z",
+      "description": "2023–2025 CRE 耐药基因注释、阳性率汇总与样本级耐药基因谱"
+    }
+  ],
+  "reviews": [
+    {
+      "id": "R01",
+      "target": "E02 共存率分析的统计方法",
+      "verdict": "needs-work",
+      "created": "2026-11-18T05:00:00.000Z"
+    },
+    {
+      "id": "R02",
+      "target": "H1 的年度阳性率比较",
+      "verdict": "supported",
+      "created": "2026-10-21T02:00:00.000Z"
+    }
+  ],
+  "updatedAt": "2026-11-29T13:26:37Z"
+}

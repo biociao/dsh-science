@@ -1,5 +1,6 @@
 # npm / pnpm
 node_modules/
+.pnpm-store/
 *.tgz
 *.log
 
@@ -10,3 +11,12 @@ node_modules/
 .test-workspace/
 test/.tmp/
 test/.e2e-home/
+
+# Biomni-mode runtime state (registry / plan / reflect) — never commit
+.biomni/
+
+# generated example reports (qmd + _site + report.json + assets)
+examples/*/reports/
+
+# Quarto isolated HOME used when sandboxed $HOME is unwritable (also inside examples/)
+**/.dsh/quarto-home/

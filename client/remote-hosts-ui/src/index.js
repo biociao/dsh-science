@@ -227,6 +227,12 @@ function Page() {
 }
 
 function apply(ctx) {
+  // 侧栏增强（Codex 式置顶项目 / 右键菜单 / 悬停信息）走 DOM 层，不依赖 slots：
+  // DSH 的 `sidebar.workspaces` 是 single slot，原生浏览区已占用，插件无法再注册。
+  applySidebar(ctx)
+  // 「找到项目」：侧栏「更多」下方注入一行动作，定位当前会话在左栏的下一处出现位置并高亮。
+  // DOM 注入在 find-session.js，定位/展开/高亮逻辑在 sidebar.js（sbFindSessionApi）。
+  applyFindSession(ctx)
   const slots = ctx.get("slots")
   if (slots === undefined) return
   // 注入样式（data-plugin 标签会被 client-modules 认领，随插件清理）
@@ -242,7 +248,28 @@ function apply(ctx) {
     { name: "settings.section", id: "remote-hosts", order: 5, label: "远程主机" },
     (props) => h(Page, null),
   ))
+  // 科研工作台面板（多项目分类/状态管理），来自同一 bundle 的 workbench.js（拼接注入）
+  applyWorkbench(ctx)
+  // 技术路线图画布（节点/关系/版本管理），来自同一 bundle 的 roadmap.js（拼接注入）
+  applyRoadmap(ctx)
+  // 「题外话」：Turn 便签 + 选区浮标 + 输入框入口（aside.js），左栏 session 下折叠树（aside-tree.js）
+  applyAside(ctx)
+  applyAsideTree(ctx)
+  applyAsidePanel(ctx)
+  // NGS 运行卡片：tool.call.toolview 键控视图（ngs_plan / ngs_run），运行中轮询
+  // /dsh-science/ngs/run（engines/ngs-run-ui.mjs），数据模型见 ngs-model.js
+  applyNgsCard(ctx)
+  // 全局搜索：⌘⇧K 浮层（shell.overlay）+ 侧栏「全局搜索」行，来自 global-search.js
+  applyGlobalSearch(ctx)
 }
 
 // 构建脚本会把 `module.exports = plugin` 追加到包装末尾（factory 内导出）。
 const plugin = { name: "remote-hosts-ui", inject: ["slots"], apply }
+// 侧栏增强的纯函数（无 DOM）暴露给 Node 侧单测：test/sidebar-client.test.mjs
+plugin._sidebarTest = sbTest
+// 「题外话」的纯函数/契约（无 DOM），供 test/aside.test.mjs 复用
+plugin._asideTest = asTest
+// 「找到项目」头部按钮的槽位契约（无 DOM），供 test/sidebar-client.test.mjs 复用
+plugin._findSessionTest = findSessionTest
+// 全局搜索的纯函数与契约（无 DOM），供 test/global-search.test.mjs 复用
+plugin._globalSearchTest = gsTest

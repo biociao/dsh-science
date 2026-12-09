@@ -1,0 +1,5 @@
+name: amr
+channels: [conda-forge, bioconda]
+dependencies:
+  - amrfinderplus=3.12.8
+  - r-base=4.4
