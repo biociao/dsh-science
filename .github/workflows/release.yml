@@ -1,15 +1,29 @@
 # Release —— 打 tag 自动发布（Git Flow-lite）
 #
-# 触发：push tag v*（如 v0.1.1）。tag 即版本锚点，须与 package.json version 一致。
+# 触发：push tag v*（如 v0.2.1）。tag 即版本锚点，须与 package.json version 一致。
 # 流程（全部自动化，人工只需打 tag）：
 #   1. 测试门禁：npm test + stability + 真实 DSH bundle/preset/router 集成验证
 #   2. 校验 tag 与 package.json 版本一致
 #   3. pnpm pack 出 dsh-science-<ver>.tgz + SHA256SUMS
-#   4. npm publish（NODE_AUTH_TOKEN = npmjs access token，仓库 secret）
+#   4. npm publish —— 走 **Trusted Publishing（GitHub OIDC）**，不再使用长期 token
 #   5. 创建 GitHub Release：附 tgz + 校验和 + 自动 release notes
 #
-# 首次使用前：在仓库 Settings → Secrets and variables → Actions 添加
-#   NPM_TOKEN（npmjs.com access token，publish 权限）。
+# 为什么不用 NPM_TOKEN：npm 从 2025-11 起只支持 granular access token，并且
+# `Bypass 2FA` 的 GAT 预计 2027-01 起不能再直接 publish（只能 stage + 人工 OTP 批准）。
+# Trusted Publishing 用一次性的 OIDC 凭据换发布授权，仓库里不落任何密钥，也没有
+# OTP 环节；npm CLI 还会自动附上 provenance（SLSA）证明。
+# 参考：https://docs.npmjs.com/trusted-publishers
+#
+# 首次使用前（npm 侧，两个包各配一次；包必须已存在）：
+#   npmjs.com → 包 → Settings → Trusted publishing → GitHub Actions
+#     Organization or user: biociao
+#     Repository:           dsh-science
+#     Workflow filename:    release.yml        （只写文件名，含 .yml）
+#     Environment:          留空
+#   （配置完可以删除仓库 secret NPM_TOKEN：gh secret remove NPM_TOKEN）
+#
+# 依赖：npm CLI >= 11.5.1（本工作流用 Node 22 + npm@latest；pnpm 自身的 OIDC
+# publish 目前不可用，所以打包用 pnpm、发布用 npm）。
 
 name: Release
 
@@ -62,14 +76,18 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write # Trusted Publishing（OIDC）：npm 用它换一次性发布凭据
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-          registry-url: "https://registry.npmjs.org"
+          node-version: 22
       - name: Enable pnpm (corepack)
         run: corepack enable
+      - name: Upgrade npm (trusted publishing needs npm >= 11.5.1)
+        run: |
+          npm install -g npm@latest
+          echo "node $(node --version) / npm $(npm --version)"
       - name: Verify tag matches package version
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
@@ -89,15 +107,11 @@ jobs:
           cd dist
           sha256sum *.tgz > SHA256SUMS
           cat SHA256SUMS
-      - name: Publish dsh-model-tier to npm（先发布配套依赖包）
-        run: pnpm publish --no-git-checks --access public
+      - name: Publish dsh-model-tier to npm（OIDC trusted publishing）
         working-directory: packages/dsh-model-tier
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-      - name: Publish to npm
-        run: pnpm publish --no-git-checks --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --provenance --access public
+      - name: Publish dsh-science to npm（OIDC trusted publishing）
+        run: npm publish --provenance --access public
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
