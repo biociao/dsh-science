@@ -91,8 +91,11 @@
     （并行保存、丢失更新回归、锁超时、死锁 soak、20 轮压力）；仍缺 >1GB 流式哈希与
     manifest 快照测试。
 30. **发布已自动化，但无版本推导**：`ci.yml` / `release.yml` 已覆盖测试、bundle-verify、
-    pack、npm publish 与 GitHub Release（tag 触发）；版本号仍由人工改 `package.json`，
-    没有 semantic-release 式的提交推导；hub 收录仍是申请草稿（docs/hub-application.md）。
+    pack、npm publish 与 GitHub Release（tag 触发）；发布鉴权走 **npm Trusted Publishing
+    （GitHub OIDC）**，不再依赖长期 `NPM_TOKEN`（npm 从 2025-11 起只保留 granular token，
+    且 `Bypass 2FA` token 预计 2027-01 起不能再直接 publish）。版本号仍由人工改
+    `package.json`，没有 semantic-release 式的提交推导；hub 收录仍是申请草稿
+    （docs/hub-application.md）。
 31. **dsh 版本兼容**：`package.json` 已声明 `peerDependencies` 范围
     （`>=0.2.0-rc.2 <0.3.0`）；CI 钉版 `0.2.0-rc.2`、`scripts/validate-presets.mjs`
     用真实 dsh 的插件 schema 逐行校验两个 preset 的 config、`verify-bundle.sh` 有
