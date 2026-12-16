@@ -229,6 +229,56 @@ ok("吸顶标题铺底 + 滚动内边距（内容滚到标题底下不重叠）"
 ok("吸顶标题不透明（不允许 backdrop-filter / 半透明铺底）", !bundle.includes("backdrop-filter:")
   && !bundle.includes("-webkit-backdrop-filter:") && !bundle.includes("color-mix(in srgb,var(--dsw-specific-sidebar-fill,#1b1b1c) 72%"));
 ok("原生「工作区」标题吸顶时清掉 margin-top:2px（不留缝）", bundle.includes('[data-dshsci-browser="1"] > [class*="_sectionHeader"]{margin-top:0}'));
+// #19：复用同一组 DOM 节点，模拟窗口和导航行分别变化。
+{
+  let resize, wheel, disconnected = false;
+  const observed = new Set();
+  sandbox.ResizeObserver = class {
+    constructor(callback) { resize = callback; }
+    observe(node) { observed.add(node); }
+    disconnect() { disconnected = true; }
+  };
+  const element = () => ({
+    setAttribute(key, value) { this[key] = value; },
+    removeAttribute(key) { delete this[key]; },
+  });
+  const viewport = {
+    ...element(), clientHeight: 531, scrollTop: 120,
+    addEventListener(type, fn) { if (type === "wheel") wheel = fn; },
+    removeEventListener(type, fn) { if (type === "wheel" && wheel === fn) wheel = null; },
+  };
+  const panel = { height: 550, getBoundingClientRect() { return this; } };
+  const region = { ...element(), isConnected: true, clientHeight: 0, scrollHeight: 1014, scrollTop: 0 };
+  const dispose = t.sbWatchViewport(viewport, panel, region);
+  const native = () => !wheel && !viewport["data-dshsci-viewport"] && !region["data-dshsci-region"];
+  ok("导航高于视口时保留原生滚动并观察两者", native() && observed.has(viewport) && observed.has(panel));
+  viewport.clientHeight = 650;
+  resize();
+  ok("剩余空间不足以显示吸顶标题和内容时保持原生滚动", native());
+  viewport.clientHeight = 760;
+  resize();
+  ok("窗口变高后固定导航并清除外层滚动偏移", viewport["data-dshsci-viewport"] === "1"
+    && region["data-dshsci-region"] === "1" && viewport.scrollTop === 0 && typeof wheel === "function");
+  let prevented = 0, stopped = 0;
+  const event = { deltaY: 120, preventDefault() { prevented++; }, stopPropagation() { stopped++; } };
+  wheel(event);
+  region.clientHeight = 1014;
+  wheel(event);
+  ok("中段高度为零或无溢出时不吞滚轮", !prevented && !stopped && !region.scrollTop);
+  region.clientHeight = 202;
+  wheel(event);
+  ok("固定导航上的滚轮转给可滚动中段", prevented === 1 && stopped === 1 && region.scrollTop === 120);
+  panel.height = 760;
+  resize();
+  ok("导航增加到与视口等高时解除接管", native());
+  panel.height = 550;
+  resize();
+  ok("导航缩短后恢复接管", typeof wheel === "function");
+  dispose();
+  ok("卸载时解除观察、滚轮和布局标记", disconnected && native());
+  delete sandbox.ResizeObserver;
+}
+
 // 回归护栏：DSH 0.2.2 把「插件 / 自动化任务 / 更多」导航也放进了外壳滚动视口（scrollArea），
 // 并且给「工作区」区块单独绑定滚动 → 页面上出现「两种滚动模式」、导航会跟着滚走。
 // 插件必须接管视口：导航固定、只让中段一个容器滚，并拦掉 shell 的 handoff wheel 监听。
