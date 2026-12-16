@@ -419,6 +419,59 @@ function sbApi(method, body) {
   })
 }
 
+// #19：只有导航下方还容得下三行吸顶标题和一行内容时，才接管外壳滚动。
+// 回到原生 grid 后继续观察两者，窗口拉高或插件行减少时可恢复固定导航。
+function sbWatchViewport(viewport, panel, region) {
+  // 视口上的 wheel 监听（capture 阶段，先于 shell 的 handoff）：
+  //   · 中段内部的滚轮：只 stopPropagation，让浏览器原生滚动 regionArea；
+  //   · 顶部固定导航行上的滚轮：手动转发给 regionArea（导航不在滚动容器里）。
+  // 不拦的话 shell 的 handoff 会 preventDefault 并把滚动量分给「视口 + 区块」，
+  // 中段收不到滚轮，表现就是「滚不动 / 两种滚动模式」。
+  const onViewportWheel = (event) => {
+    if (!region.isConnected || !region.clientHeight || region.scrollHeight <= region.clientHeight) return
+    const target = event.target
+    if (target && typeof target.nodeType === "number" && region.contains(target)) {
+      event.stopPropagation()
+      return
+    }
+    if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
+    const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * region.clientHeight : event.deltaY
+    if (!delta) return
+    event.preventDefault()
+    event.stopPropagation()
+    const max = Math.max(0, region.scrollHeight - region.clientHeight)
+    region.scrollTop = Math.max(0, Math.min(max, region.scrollTop + delta))
+  }
+
+  let fixed = false
+  const setFixed = (next) => {
+    if (next === fixed) return
+    fixed = next
+    if (fixed) {
+      viewport.setAttribute("data-dshsci-viewport", "1")
+      region.setAttribute("data-dshsci-region", "1")
+      viewport.scrollTop = 0
+      viewport.addEventListener("wheel", onViewportWheel, { capture: true, passive: false })
+    } else {
+      viewport.removeEventListener("wheel", onViewportWheel, { capture: true })
+      viewport.removeAttribute("data-dshsci-viewport")
+      region.removeAttribute("data-dshsci-region")
+    }
+  }
+  const update = () => {
+    const remaining = viewport.clientHeight - panel.getBoundingClientRect().height
+    setFixed(remaining >= 108 + 36 + 8) // 三行标题 + 一行内容 + 外壳间距
+  }
+  const observer = new ResizeObserver(update)
+  observer.observe(viewport)
+  observer.observe(panel, { box: "border-box" })
+  update()
+  return () => {
+    observer.disconnect()
+    setFixed(false)
+  }
+}
+
 /** 侧栏增强入口：由 index.js 的 apply 调用。 */
 function applySidebar(ctx) {
   if (typeof window === "undefined" || typeof document === "undefined") return
@@ -458,9 +511,6 @@ function applySidebar(ctx) {
     // 「最近」的全部候选行（已按最近活跃倒序）与当前可见水位。
     recentsItems: [],
     recentsWatermark: RECENTS_WATERMARK,
-    // 0.2.2+：中段滚动容器，以及挂着 wheel 监听的外壳视口（`_scrollArea`）。
-    scrollRegion: null,
-    wheelViewport: null,
     // 最近一次 sync 认定的侧栏浏览区根节点：MutationObserver 用它做包含性剪枝，
     // 让主对话区的流式渲染（每秒几十次 childList 变更）完全不进入重同步路径。
     browserRoot: null,
@@ -562,42 +612,15 @@ function applySidebar(ctx) {
     return null
   }
 
-  // 视口上的 wheel 监听（capture 阶段，先于 shell 的 handoff）：
-  //   · 中段内部的滚轮：只 stopPropagation，让浏览器原生滚动 regionArea；
-  //   · 顶部固定导航行上的滚轮：手动转发给 regionArea（导航不在滚动容器里）。
-  // 不拦的话 shell 的 handoff 会 preventDefault 并把滚动量分给「视口 + 区块」，
-  // 中段收不到滚轮，表现就是「滚不动 / 两种滚动模式」。
-  const onViewportWheel = (event) => {
-    if (state.disposed) return
-    const region = state.scrollRegion
-    if (!region || !region.isConnected) return
-    const target = event.target
-    if (target && typeof target.nodeType === "number" && region.contains(target)) {
-      event.stopPropagation()
-      return
+  let shell = null
+  const syncShell = (viewport, region) => {
+    const panel = viewport?.querySelector(':scope > [class*="_panelList"]')
+    if (shell && shell.viewport === viewport && shell.region === region && shell.panel === panel) return
+    shell?.dispose()
+    shell = null
+    if (panel && region.parentElement === viewport && typeof ResizeObserver === "function") {
+      shell = { viewport, region, panel, dispose: sbWatchViewport(viewport, panel, region) }
     }
-    if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
-    const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * region.clientHeight : event.deltaY
-    if (!delta) return
-    event.preventDefault()
-    event.stopPropagation()
-    const max = Math.max(0, region.scrollHeight - region.clientHeight)
-    region.scrollTop = Math.max(0, Math.min(max, region.scrollTop + delta))
-  }
-
-  const unbindViewportWheel = () => {
-    if (state.wheelViewport) state.wheelViewport.removeEventListener("wheel", onViewportWheel, { capture: true })
-    state.wheelViewport = null
-    state.scrollRegion = null
-  }
-
-  const bindViewportWheel = (viewport, region) => {
-    state.scrollRegion = region
-    if (state.wheelViewport === viewport) return
-    unbindViewportWheel()
-    state.scrollRegion = region
-    state.wheelViewport = viewport
-    viewport.addEventListener("wheel", onViewportWheel, { capture: true, passive: false })
   }
 
   const createSection = (kind) => {
@@ -638,26 +661,13 @@ function applySidebar(ctx) {
     }
     region.setAttribute("data-dshsci-scroll", "1")
     root.setAttribute("data-dshsci-browser", "1")
-    // 0.2.2+：外壳视口默认会把导航行一起滚走（且和区块各有一个滚动条）。改成固定列，
-    // 让中段 regionArea 成为唯一滚动容器，并拦掉视口上的 handoff wheel 监听。
-    const viewport = findShellViewport(region)
-    if (viewport !== null) {
-      for (const el of document.querySelectorAll("[data-dshsci-viewport]")) if (el !== viewport) el.removeAttribute("data-dshsci-viewport")
-      for (const el of document.querySelectorAll("[data-dshsci-region]")) if (el !== region) el.removeAttribute("data-dshsci-region")
-      viewport.setAttribute("data-dshsci-viewport", "1")
-      region.setAttribute("data-dshsci-region", "1")
-      bindViewportWheel(viewport, region)
-    } else {
-      for (const el of document.querySelectorAll("[data-dshsci-viewport]")) el.removeAttribute("data-dshsci-viewport")
-      for (const el of document.querySelectorAll("[data-dshsci-region]")) el.removeAttribute("data-dshsci-region")
-      unbindViewportWheel()
-    }
+    syncShell(findShellViewport(region), region)
     ensureWorkspacesToggle(root)
     return true
   }
 
   const resetScrollMarkers = () => {
-    unbindViewportWheel()
+    syncShell(null, null)
     for (const el of document.querySelectorAll("[data-dshsci-scroll]")) el.removeAttribute("data-dshsci-scroll")
     for (const el of document.querySelectorAll("[data-dshsci-browser]")) el.removeAttribute("data-dshsci-browser")
     for (const el of document.querySelectorAll("[data-dshsci-viewport]")) el.removeAttribute("data-dshsci-viewport")
@@ -1728,7 +1738,7 @@ function applySidebar(ctx) {
     if (node.matches && node.matches(SIDEBAR_ROW_SEL)) return true
     if (node.querySelector && node.querySelector(SIDEBAR_ROW_SEL)) return true
     const cls = typeof node.className === "string" ? node.className : ""
-    return cls.includes("_listArea") || cls.includes("_sectionHeader")
+    return cls.includes("_panelList") || cls.includes("_listArea") || cls.includes("_sectionHeader")
   }
   // 侧栏浏览区包含性剪枝：流式 token 只改主对话区，先判 record 是否落在侧栏根内，
   // 不落在就整条丢弃——每个 token 只付一次 contains()，而不是走完整重同步。
@@ -2278,8 +2288,9 @@ function applySidebar(ctx) {
   } catch { /* ignore */ }
 }
 
-// 供 test/sidebar-client.test.mjs 通过 bundle 的 plugin._sidebarTest 调用的纯函数表。
+// 供 test/sidebar-client.test.mjs 通过 bundle 的 plugin._sidebarTest 调用的测试接口。
 const sbTest = {
+  sbWatchViewport,
   sbEscapeHtml,
   sbRelativeTime,
   sbRevealLabel,
